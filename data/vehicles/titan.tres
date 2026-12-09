@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="VehicleData" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/VehicleData.gd" id="1_vilfc"]
+
+[resource]
+script = ExtResource("1_vilfc")
+id = &"titan"
+display_name = "Yule Titan"
+description = "Christmas bike. Heavy and stable, it lands like a rock and shrugs off the wind."
+price = 4000
+requires_vehicle = &"ranger"
+displacement_cc = 250
+podiums_needed = 9
+wind_resist = 0.4
+max_speed = 1100.0
+torque = 142000.0
+acceleration = 0.6
+weight = 15.0
+grip = 1.05
+susp_stiffness = 430.0
+susp_rebound = 80.0
+susp_travel = 52.0
+stability = 0.9
+air_control = 9.5
+wheel_radius = 33.0
+wheelbase = 140.0
+color_primary = Color(0.8, 0.15, 0.18, 1)
+color_rider = Color(0.95, 0.95, 0.95, 1)

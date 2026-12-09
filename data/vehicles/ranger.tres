@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="VehicleData" format=3]
+
+[ext_resource type="Script" path="res://scripts/data/VehicleData.gd" id="1_fhoy6"]
+
+[resource]
+script = ExtResource("1_fhoy6")
+id = &"ranger"
+display_name = "Frost Ranger"
+description = "Snow bike. Big grip and long suspension, and it cuts through the wind."
+price = 2700
+requires_vehicle = &"falcon"
+displacement_cc = 200
+podiums_needed = 5
+wind_resist = 0.6
+max_speed = 1080.0
+torque = 138000.0
+acceleration = 0.6
+weight = 11.0
+grip = 1.3
+susp_stiffness = 280.0
+susp_compression = 45.0
+susp_rebound = 70.0
+susp_travel = 60.0
+stability = 0.65
+air_control = 12.0
+color_primary = Color(0.35, 0.65, 0.95, 1)
+color_rider = Color(0.92, 0.95, 1, 1)

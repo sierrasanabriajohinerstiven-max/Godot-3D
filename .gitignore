@@ -1,0 +1,24 @@
+# Godot 4
+.godot/
+*.translation
+export/
+build/
+*.apk
+*.aab
+*.exe
+*.pck
+android/build/
+.mono/
+data_*/
+# Herramientas locales
+tools/godot/
+
+# Capturas y pruebas locales
+docs/_*
+docs/_v/
+assets/prueba_arte/
+
+# Documentos personales
+CV_Johiner_Sierra.*
+*.blend
+*.blend1

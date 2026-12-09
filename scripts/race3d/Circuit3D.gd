@@ -1,0 +1,448 @@
+class_name Circuit3D
+extends Node3D
+## Circuito cerrado de motocross generado por código: trazado suave (Catmull-Rom) por puntos de
+## control, perfil de alturas con mesa de salto, lomas (whoops), doble salto, escalón, charco de
+## lodo y peraltes en las curvas. La pista y sus taludes tienen colisión de malla; el suelo
+## alrededor es plano y unas vallas invisibles mantienen la moto dentro.
+
+const HALF_W := 7.0          ## m: medio ancho de la pista.
+const STEP := 1.0            ## m entre secciones.
+const BANK_MAX := 0.12       ## rad de peralte máximo.
+
+## Trazado (x, z) en metros, en el sentido de la carrera.
+const CONTROL := [
+	Vector2(0, 0), Vector2(60, 0), Vector2(100, -10), Vector2(120, -40), Vector2(105, -75),
+	Vector2(70, -85), Vector2(40, -70), Vector2(20, -95), Vector2(-20, -110), Vector2(-60, -95),
+	Vector2(-80, -60), Vector2(-92, -20), Vector2(-70, 25), Vector2(-30, 30),
+]
+
+var points: PackedVector3Array = PackedVector3Array()   ## Centro de la pista cada STEP m.
+var dists: PackedFloat32Array = PackedFloat32Array()
+var length: float = 0.0
+var curve := Curve3D.new()
+var mud_from: float = 0.0
+var mud_to: float = 0.0
+var _banks: PackedFloat32Array = PackedFloat32Array()
+var _rng := RandomNumberGenerator.new()
+
+
+func build(visual: bool) -> void:
+	_rng.seed = 7
+	_sample_centerline()
+	_build_track(visual)
+	_build_ground(visual)
+	_build_walls()
+	_build_mud(visual)
+
+
+# --- Trazado ------------------------------------------------------------------
+
+static func _catmull(p0: Vector2, p1: Vector2, p2: Vector2, p3: Vector2, t: float) -> Vector2:
+	var t2 := t * t
+	var t3 := t2 * t
+	return 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+
+
+func _sample_centerline() -> void:
+	# Curva densa en 2D y luego remuestreo cada STEP m exactos.
+	var dense: Array[Vector2] = []
+	var n := CONTROL.size()
+	for i in n:
+		var p0: Vector2 = CONTROL[(i - 1 + n) % n]
+		var p1: Vector2 = CONTROL[i]
+		var p2: Vector2 = CONTROL[(i + 1) % n]
+		var p3: Vector2 = CONTROL[(i + 2) % n]
+		for k in 40:
+			dense.append(_catmull(p0, p1, p2, p3, k / 40.0))
+	dense.append(dense[0])
+	var flat: Array[Vector2] = [dense[0]]
+	var carry := 0.0
+	for i in range(1, dense.size()):
+		var a := dense[i - 1]
+		var b := dense[i]
+		var seg := a.distance_to(b)
+		var pos := STEP - carry
+		while pos <= seg:
+			flat.append(a.lerp(b, pos / seg))
+			pos += STEP
+		carry = seg - (pos - STEP)
+	length = flat.size() * STEP
+	# Features a lo largo de la vuelta (en metros desde la salida).
+	mud_from = length * 0.66
+	mud_to = mud_from + 22.0
+	points.resize(flat.size())
+	dists.resize(flat.size())
+	_banks.resize(flat.size())
+	for i in flat.size():
+		var d := i * STEP
+		points[i] = Vector3(flat[i].x, height_at(d), flat[i].y)
+		dists[i] = d
+	# Peralte según la curvatura (girando a la derecha, el borde derecho baja).
+	for i in flat.size():
+		var a := flat[(i - 4 + flat.size()) % flat.size()]
+		var b := flat[i]
+		var c := flat[(i + 4) % flat.size()]
+		var h0 := (b - a).angle()
+		var h1 := (c - b).angle()
+		var turn := wrapf(h1 - h0, -PI, PI) / 8.0      # rad/m (+ = a la derecha en x,z)
+		_banks[i] = clampf(turn * 9.0, -BANK_MAX, BANK_MAX)
+	# Suaviza el peralte.
+	var sm := _banks.duplicate()
+	for i in flat.size():
+		var acc := 0.0
+		for k in range(-6, 7):
+			acc += sm[(i + k + flat.size()) % flat.size()]
+		_banks[i] = acc / 13.0
+	curve.bake_interval = 1.0
+	for p in points:
+		curve.add_point(p)
+	curve.add_point(points[0])
+
+
+## Rampa lineal de 0 a 1 entre a y b.
+static func _ramp(d: float, a: float, b: float) -> float:
+	return clampf((d - a) / (b - a), 0.0, 1.0)
+
+
+## Altura (m) de la pista a `d` metros de la salida.
+func height_at(d: float) -> float:
+	var h := 0.0
+	# 1) Mesa de salto tras la recta de salida.
+	h += 2.4 * _ramp(d, 30.0, 37.0) * (1.0 - _ramp(d, 50.0, 60.0))
+	# 2) Lomas (whoops).
+	if d > 100.0 and d < 140.0:
+		h += 0.4 * (0.5 - 0.5 * cos((d - 100.0) / 6.0 * TAU))
+	# 3) Doble salto: despegue y aterrizaje separados por un hueco.
+	var dj := length * 0.36
+	h += 2.2 * _ramp(d, dj, dj + 7.0) * (1.0 - _ramp(d, dj + 7.0, dj + 10.0))
+	h += 2.0 * _ramp(d, dj + 16.0, dj + 24.0) * (1.0 - _ramp(d, dj + 24.0, dj + 34.0))
+	# 4) Escalón (step-up) con meseta y bajada suave.
+	var su := length * 0.52
+	h += 1.6 * _ramp(d, su, su + 6.0) * (1.0 - _ramp(d, su + 20.0, su + 32.0))
+	# 5) Charco de lodo: la pista baja un poco.
+	if mud_to > 0.0:
+		h -= 0.25 * _ramp(d, mud_from - 4.0, mud_from) * (1.0 - _ramp(d, mud_to, mud_to + 4.0))
+	# Ondulación suave en toda la vuelta (nunca bajo el suelo).
+	h += 0.2 * (0.5 + 0.5 * sin(d * 0.045))
+	return h + 0.08
+
+
+func _index_at(d: float) -> int:
+	return posmod(int(round(d / STEP)), points.size())
+
+
+## Posición y orientación (−Z adelante) del centro de la pista a `d` m.
+func transform_at(d: float, lateral: float = 0.0) -> Transform3D:
+	var i := _index_at(d)
+	var p := points[i]
+	var q := points[(i + 3) % points.size()]
+	var fwd := Vector3(q.x - p.x, 0, q.z - p.z).normalized()
+	var right := fwd.cross(Vector3.UP)
+	var basis := Basis(right, Vector3.UP, -fwd)
+	return Transform3D(basis, p + right * lateral)
+
+
+## Distancia recorrida (0..length) del punto más cercano del trazado.
+func offset_of(pos: Vector3) -> float:
+	return curve.get_closest_offset(pos)
+
+
+func bank_at(d: float) -> float:
+	return _banks[_index_at(d)]
+
+
+# --- Malla de la pista con taludes (visual y colisión) ------------------------
+
+func _build_track(visual: bool) -> void:
+	var n := points.size()
+	var cols := [-1.0, -0.5, 0.0, 0.5, 1.0]
+	var rows: Array = []
+	var rights: Array[Vector3] = []
+	for i in n:
+		var p := points[i]
+		var q := points[(i + 1) % n]
+		var o := points[(i - 1 + n) % n]
+		var fwd := Vector3(q.x - o.x, 0, q.z - o.z).normalized()
+		var right := fwd.cross(Vector3.UP).normalized()
+		var bank := _banks[i]
+		rights.append(right)
+		var row: Array = []
+		# Talud izquierdo, superficie y talud derecho.
+		for c in cols:
+			var lat: float = c * HALF_W
+			row.append(p + right * lat + Vector3(0, -sin(bank) * lat, 0))
+		var le: Vector3 = row[0]
+		var re: Vector3 = row[row.size() - 1]
+		var out_l := maxf(le.y, 0.0) * 1.4 + 0.6
+		var out_r := maxf(re.y, 0.0) * 1.4 + 0.6
+		row.push_front(le - right * out_l + Vector3(0, -le.y - 0.05, 0))
+		row.push_back(re + right * out_r + Vector3(0, -re.y - 0.05, 0))
+		rows.append(row)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var faces := PackedVector3Array()
+	var dirt := Color(0.55, 0.37, 0.22)
+	var side := Color(0.45, 0.3, 0.18)
+	var mud := Color(0.24, 0.16, 0.09)
+	for i in n:
+		var r0: Array = rows[i]
+		var r1: Array = rows[(i + 1) % n]
+		var d := i * STEP
+		var wet := 1.0 - clampf(minf(absf(d - mud_from), absf(d - mud_to)) / 10.0, 0.0, 1.0) if d < mud_from or d > mud_to else 1.0
+		for j in r0.size() - 1:
+			var col := side if (j == 0 or j == r0.size() - 2) else dirt
+			if j == 2 or j == 3:
+				col = col.darkened(0.06)   # trazadas del centro, más compactas
+			col = col.lerp(mud, wet * 0.8)
+			var a: Vector3 = r0[j]
+			var b: Vector3 = r1[j]
+			var c: Vector3 = r1[j + 1]
+			var e: Vector3 = r0[j + 1]
+			var p0 := points[i]
+			var p1 := points[(i + 1) % n]
+			var r_0 := rights[i]
+			var r_1 := rights[(i + 1) % n]
+			var uvs := {a: Vector2((a - p0).dot(r_0), d), e: Vector2((e - p0).dot(r_0), d), b: Vector2((b - p1).dot(r_1), d + STEP), c: Vector2((c - p1).dot(r_1), d + STEP)}
+			for v in [a, c, e, a, b, c]:
+				st.set_color(col)
+				st.set_uv(uvs[v])
+				st.add_vertex(v)
+				faces.append(v)
+	var body := StaticBody3D.new()
+	body.name = "Track"
+	var cs := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	cs.shape = shape
+	body.add_child(cs)
+	add_child(body)
+	if visual:
+		st.index()
+		st.generate_normals()
+		st.generate_tangents()
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		var sm := ShaderMaterial.new()
+		sm.shader = load("res://shaders/dirt_track.gdshader")
+		sm.set_shader_parameter("grain", noise_tex(0.08, 3, 256))
+		sm.set_shader_parameter("clods", noise_tex(0.02, 9, 256))
+		sm.set_shader_parameter("half_w", HALF_W)
+		mi.material_override = sm
+		body.add_child(mi)
+
+
+## Suelo plano (colisión) y terreno visual con lomas que crecen lejos de la pista.
+func _build_ground(visual: bool) -> void:
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(1200, 2, 1200)
+	cs.shape = bs
+	cs.position = Vector3(0, -1.0, 0)
+	body.add_child(cs)
+	add_child(body)
+	if not visual:
+		return
+	var cell := 3.0
+	var x0 := -260.0
+	var z0 := -260.0
+	var nx := int(520.0 / cell) + 1
+	var nz := int(460.0 / cell) + 1
+	# Distancia aproximada a la pista por celdas (sellos alrededor de cada punto del trazado).
+	var near := PackedFloat32Array()
+	near.resize(nx * nz)
+	near.fill(60.0)
+	for k in range(0, points.size(), 2):
+		var p := points[k]
+		var ci := int((p.x - x0) / cell)
+		var cj := int((p.z - z0) / cell)
+		var r := 20
+		for di in range(-r, r + 1):
+			for dj in range(-r, r + 1):
+				var ii := ci + di
+				var jj := cj + dj
+				if ii < 0 or jj < 0 or ii >= nx or jj >= nz:
+					continue
+				var dd := Vector2(x0 + ii * cell - p.x, z0 + jj * cell - p.z).length()
+				var idx := ii * nz + jj
+				if dd < near[idx]:
+					near[idx] = dd
+	var noise := FastNoiseLite.new()
+	noise.seed = 11
+	noise.frequency = 0.012
+	noise.fractal_octaves = 4
+	var cnoise := FastNoiseLite.new()
+	cnoise.seed = 5
+	cnoise.frequency = 0.03
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var grass := Color(0.36, 0.66, 0.2)
+	var dry := Color(0.58, 0.64, 0.28)
+	var V: Array = []
+	var C: Array = []
+	for i in nx:
+		var vr: Array = []
+		var cr: Array = []
+		for j in nz:
+			var x := x0 + i * cell
+			var z := z0 + j * cell
+			var d: float = near[i * nz + j]
+			var k := smoothstep(20.0, 60.0, d)
+			var y := -0.02 + k * (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0
+			vr.append(Vector3(x, y, z))
+			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
+			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
+			if d < 9.0:
+				c = c.lerp(Color(0.5, 0.36, 0.22), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
+			c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
+			cr.append(c)
+		V.append(vr)
+		C.append(cr)
+	for i in nx - 1:
+		for j in nz - 1:
+			World3DView._quad4(st, V[i][j], V[i][j + 1], V[i + 1][j + 1], V[i + 1][j], C[i][j], C[i][j + 1], C[i + 1][j + 1], C[i + 1][j])
+	st.index()
+	st.generate_normals()
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var gm := ShaderMaterial.new()
+	gm.shader = load("res://shaders/meadow.gdshader")
+	gm.set_shader_parameter("grain", noise_tex(0.09, 17, 256))
+	gm.set_shader_parameter("patches", noise_tex(0.015, 23, 256))
+	mi.material_override = gm
+	add_child(mi)
+	_near = near
+	_grid = {"x0": x0, "z0": z0, "cell": cell, "nx": nx, "nz": nz}
+	_ground_v = V
+
+
+var _near := PackedFloat32Array()
+var _grid: Dictionary = {}
+var _ground_v: Array = []
+
+
+## Distancia aproximada a la pista y altura del terreno visual en (x, z).
+func near_track(x: float, z: float) -> float:
+	if _near.is_empty():
+		return 60.0
+	var i := clampi(int(round((x - float(_grid.x0)) / float(_grid.cell))), 0, int(_grid.nx) - 1)
+	var j := clampi(int(round((z - float(_grid.z0)) / float(_grid.cell))), 0, int(_grid.nz) - 1)
+	return _near[i * int(_grid.nz) + j]
+
+
+func ground_y(x: float, z: float) -> float:
+	if _ground_v.is_empty():
+		return 0.0
+	var i := clampi(int(round((x - float(_grid.x0)) / float(_grid.cell))), 0, int(_grid.nx) - 1)
+	var j := clampi(int(round((z - float(_grid.z0)) / float(_grid.cell))), 0, int(_grid.nz) - 1)
+	return (_ground_v[i][j] as Vector3).y
+
+
+## Vallas invisibles a los lados (la cerca de madera visible va encima).
+func _build_walls() -> void:
+	var body := StaticBody3D.new()
+	body.name = "Walls"
+	add_child(body)
+	var seg := 4
+	for i in range(0, points.size(), seg):
+		var a := points[i]
+		var b := points[(i + seg) % points.size()]
+		var fwd := Vector3(b.x - a.x, 0, b.z - a.z)
+		var seg_len := fwd.length()
+		if seg_len < 0.1:
+			continue
+		fwd /= seg_len
+		var right := fwd.cross(Vector3.UP)
+		for s in [-1.0, 1.0]:
+			# Pared justo en el borde de la pista: no se puede salir ni caer por los taludes.
+			var edge_h := maxf(a.y, b.y)
+			var lat := HALF_W + 0.35
+			var cs := CollisionShape3D.new()
+			var bs := BoxShape3D.new()
+			bs.size = Vector3(0.4, edge_h + 3.0, seg_len + 0.6)
+			cs.shape = bs
+			var mid := (a + b) * 0.5
+			var pos: Vector3 = Vector3(mid.x, (edge_h + 3.0) * 0.5 - 0.6, mid.z) + right * lat * s
+			if _hits_track(pos, i):
+				continue
+			cs.transform = Transform3D(Basis(right, Vector3.UP, -fwd), pos)
+			body.add_child(cs)
+
+
+## ¿Una valla en pos invadiría otro tramo de la pista (curvas cerradas)?
+func _hits_track(pos: Vector3, near_i: int) -> bool:
+	for k in range(-40, 41, 2):
+		var p := points[posmod(near_i + k, points.size())]
+		if Vector2(p.x - pos.x, p.z - pos.z).length() < HALF_W + 0.2:
+			return true
+	return false
+
+
+## Zona de lodo: menos agarre mientras la moto está dentro, y superficie brillante y mojada.
+func _build_mud(visual: bool) -> void:
+	var mid_d := (mud_from + mud_to) * 0.5
+	var xf := transform_at(mid_d)
+	var area := Area3D.new()
+	area.name = "Mud"
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(HALF_W * 2.0, 2.0, mud_to - mud_from)
+	cs.shape = bs
+	area.add_child(cs)
+	area.transform = xf
+	add_child(area)
+	area.body_entered.connect(func(b: Node3D) -> void:
+		if b is Bike3D:
+			(b as Bike3D).surface_grip = 0.62)
+	area.body_exited.connect(func(b: Node3D) -> void:
+		if b is Bike3D:
+			(b as Bike3D).surface_grip = 1.0)
+	if not visual:
+		return
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/mud.gdshader")
+	m.set_shader_parameter("noise", noise_tex(0.05, 41, 256))
+	m.set_shader_parameter("half_w", HALF_W + 0.3)
+	m.set_shader_parameter("len", mud_to - mud_from + 8.0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Un poco más larga y ancha que la zona de agarre: el borde irregular se funde con la tierra.
+	var start := mud_from - 4.0
+	var cols := 8
+	var dd := start
+	while dd < mud_to + 4.0:
+		for k in cols:
+			var la := lerpf(-HALF_W - 0.3, HALF_W + 0.3, float(k) / cols)
+			var lb := lerpf(-HALF_W - 0.3, HALF_W + 0.3, float(k + 1) / cols)
+			var a := transform_at(dd, la).origin + Vector3(0, 0.05, 0)
+			var b := transform_at(dd, lb).origin + Vector3(0, 0.05, 0)
+			var c := transform_at(dd + STEP, lb).origin + Vector3(0, 0.05, 0)
+			var d := transform_at(dd + STEP, la).origin + Vector3(0, 0.05, 0)
+			var uv := {a: Vector2(la, dd - start), b: Vector2(lb, dd - start), c: Vector2(lb, dd + STEP - start), d: Vector2(la, dd + STEP - start)}
+			for v in [a, c, b, a, d, c]:
+				st.set_normal(Vector3.UP)
+				st.set_uv(uv[v])
+				st.add_vertex(v)
+		dd += STEP
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = m
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+
+## Textura de ruido repetible (0..1) para los shaders de tierra y prado.
+static func noise_tex(freq: float, seed_v: int, size: int) -> NoiseTexture2D:
+	var nz := FastNoiseLite.new()
+	nz.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	nz.frequency = freq
+	nz.seed = seed_v
+	nz.fractal_octaves = 4
+	var t := NoiseTexture2D.new()
+	t.width = size
+	t.height = size
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.noise = nz
+	return t
