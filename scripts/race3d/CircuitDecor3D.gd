@@ -1,12 +1,13 @@
 class_name CircuitDecor3D
 extends Node3D
-## Decoración del circuito en estilo arcade colorido: cielo y luz, montañas al fondo, árboles,
-## pasto que se mece, rocas y arbustos, cerca de madera, banderas, torre de observación y arco de
+## Decoración realista del circuito: cielo y luz, montañas al fondo, árboles, granjas,
+## pasto que se mece, rocas y arbustos, cerca de ramas, torre de jueces y arco de
 ## salida/meta. Todo lo repetido va instanciado (MultiMesh) con rangos de visibilidad.
 
 var circuit: Circuit3D
 var _rng := RandomNumberGenerator.new()
-var _keep_out: Array[Vector3] = []   ## (x, z, radio) de las construcciones: ahí no hay árboles.
+var _keep_out: Dictionary = {}   ## Celda → [(x, z, radio)] de construcciones y caminos: ahí no hay árboles.
+var roads: Roads3D
 var _rotors: Array[Node3D] = []
 
 
@@ -15,7 +16,14 @@ func build(p_circuit: Circuit3D) -> void:
 	_rng.seed = 21
 	_environment()
 	_mountains()
+	roads = Roads3D.new()
+	add_child(roads)
+	roads.build(circuit)
+	for k in roads.keep_points():
+		_keep(k.x, k.y, k.z)
 	_buildings()
+	for k in roads.keep_points(true):
+		_keep(k.x, k.y, k.z)
 	_trees()
 	_far_forest()
 	if not low_quality():
@@ -172,9 +180,9 @@ func _mountains() -> void:
 		var cr: Array = []
 		for r in nr:
 			var t := float(r) / (nr - 1)
-			var rad := lerpf(250.0, 520.0, t)
-			var x := cos(ang) * rad
-			var z := sin(ang) * rad - 40.0
+			var rad := lerpf(circuit.world_r + 115.0, circuit.world_r + 420.0, t)
+			var x := cos(ang) * rad + circuit.world_center.x
+			var z := sin(ang) * rad + circuit.world_center.y
 			var wx := x + warp.get_noise_2d(x, z) * 60.0
 			var wz := z + warp.get_noise_2d(z + 300.0, x) * 60.0
 			var base := clampf(mass.get_noise_2d(wx, wz) * 0.7 + 0.5, 0.0, 1.0)
@@ -211,8 +219,9 @@ func _mountains() -> void:
 ## Punto al azar en el valle, a cierta distancia de la pista.
 func _spot(min_d: float, max_d: float) -> Vector3:
 	for k in 30:
-		var x := _rng.randf_range(-240.0, 240.0)
-		var z := _rng.randf_range(-250.0, 190.0)
+		var reach := circuit.world_r + 110.0
+		var x := circuit.world_center.x + _rng.randf_range(-reach, reach)
+		var z := circuit.world_center.y + _rng.randf_range(-reach, reach)
 		var d := circuit.near_track(x, z)
 		if d >= min_d and d <= max_d and not _blocked(x, z):
 			return Vector3(x, circuit.ground_y(x, z), z)
@@ -400,10 +409,10 @@ func _far_forest() -> void:
 		var band := sin(ang * 5.0 + 1.3) * 0.5 + 0.5
 		if randf() > 0.25 + band * 0.75:
 			continue
-		var rad := randf_range(150.0, 245.0)
-		var x := cos(ang) * rad
-		var z := sin(ang) * rad - 40.0
-		if circuit.near_track(x, z) < 70.0:
+		var rad := randf_range(circuit.world_r + 15.0, circuit.world_r + 120.0)
+		var x := cos(ang) * rad + circuit.world_center.x
+		var z := sin(ang) * rad + circuit.world_center.y
+		if circuit.near_track(x, z) < 70.0 or _blocked(x, z):
 			continue
 		var y := circuit.ground_y(x, z)
 		var h := randf_range(7.0, 13.0)
@@ -438,42 +447,12 @@ static func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot
 	return mi
 
 
-## Torre de observación de madera con techo morado y escalera.
+## Torre de jueces de madera junto a la pista.
 func _tower(xf: Transform3D) -> void:
-	var g := Node3D.new()
-	g.transform = xf
-	g.position.y = circuit.ground_y(xf.origin.x, xf.origin.z)
-	add_child(g)
-	var wood := StandardMaterial3D.new()
-	wood.albedo_color = Color(0.58, 0.38, 0.22)
-	wood.roughness = 0.9
-	var dark := StandardMaterial3D.new()
-	dark.albedo_color = Color(0.38, 0.24, 0.14)
-	var h := 7.0
-	for lx in [-1.5, 1.5]:
-		for lz in [-1.5, 1.5]:
-			_box(g, Vector3(0.25, h, 0.25), Vector3(lx, h * 0.5, lz), wood)
-	for k in 3:
-		var y := 1.5 + k * 2.0
-		for s in [-1.0, 1.0]:
-			_box(g, Vector3(3.2, 0.12, 0.12), Vector3(0, y, s * 1.5), dark, Vector3(0, 0, 0.5 * s))
-			_box(g, Vector3(0.12, 0.12, 3.2), Vector3(s * 1.5, y, 0), dark, Vector3(0.5 * s, 0, 0))
-	_box(g, Vector3(3.8, 0.22, 3.8), Vector3(0, h, 0), wood)
-	for s in [-1.0, 1.0]:
-		_box(g, Vector3(3.8, 0.1, 0.1), Vector3(0, h + 1.0, s * 1.85), wood)
-		_box(g, Vector3(0.1, 0.1, 3.8), Vector3(s * 1.85, h + 1.0, 0), wood)
-		for c in [-1.0, 1.0]:
-			_box(g, Vector3(0.15, 2.6, 0.15), Vector3(s * 1.8, h + 1.3, c * 1.8), wood)
-	var roof := MeshInstance3D.new()
-	var pm := PrismMesh.new()
-	pm.size = Vector3(4.6, 1.4, 4.6)
-	roof.mesh = pm
-	var rm := StandardMaterial3D.new()
-	rm.albedo_color = Color(0.5, 0.2, 0.62)
-	roof.material_override = rm
-	roof.position.y = h + 3.3
-	g.add_child(roof)
-	_box(g, Vector3(0.9, 0.12, h / sin(1.0)), Vector3(0, h * 0.5, 1.5 + h * 0.5 / tan(1.0)), dark, Vector3(1.0, 0, 0))
+	var t := Buildings3D.judge_tower()
+	t.transform = xf
+	t.position.y = circuit.ground_y(xf.origin.x, xf.origin.z)
+	add_child(t)
 
 
 ## Arco de salida y meta con banderola a cuadros.
@@ -482,9 +461,7 @@ func _start_gate() -> void:
 	var g := Node3D.new()
 	g.transform = xf
 	add_child(g)
-	var post_m := StandardMaterial3D.new()
-	post_m.albedo_color = Color(0.45, 0.2, 0.62)
-	post_m.roughness = 0.5
+	var post_m := Buildings3D.mat(Buildings3D.METAL, Color(0.5, 0.51, 0.52))
 	for s in [-1.0, 1.0]:
 		_box(g, Vector3(0.6, 6.0, 0.6), Vector3(s * (Circuit3D.HALF_W + 1.2), 3.0, 0), post_m)
 	var img := Image.create(20, 2, false, Image.FORMAT_RGB8)
@@ -516,45 +493,71 @@ static func _rock_mat() -> StandardMaterial3D:
 	return m
 
 
+const KEEP_CELL := 24.0
+
+
+## Marca un círculo donde no van árboles, rocas ni otras construcciones.
+func _keep(x: float, z: float, r: float) -> void:
+	for i in range(floori((x - r) / KEEP_CELL), floori((x + r) / KEEP_CELL) + 1):
+		for j in range(floori((z - r) / KEEP_CELL), floori((z + r) / KEEP_CELL) + 1):
+			var key := Vector2i(i, j)
+			if not _keep_out.has(key):
+				_keep_out[key] = []
+			(_keep_out[key] as Array).append(Vector3(x, z, r))
+
+
+## ¿Algún punto del contorno (radio r) cae sobre un camino u otra construcción?
+func _blocked_ring(p: Vector3, r: float) -> bool:
+	for a in 8:
+		if _blocked(p.x + cos(a * TAU / 8.0) * r, p.z + sin(a * TAU / 8.0) * r):
+			return true
+	return false
+
+
 func _blocked(x: float, z: float) -> bool:
-	for k in _keep_out:
+	for k: Vector3 in _keep_out.get(Vector2i(floori(x / KEEP_CELL), floori(z / KEEP_CELL)), []):
 		if Vector2(x - k.x, z - k.y).length() < k.z:
 			return true
 	return false
 
 
-## Granjas (casa, establo con silo y molino), cabañas sueltas y molinos de piedra en lomas.
+## Granjas (casa, granero con silo, galpón, silos de grano, molino de bombeo y corral),
+## cabañas sueltas y galpones aislados en el campo.
 func _buildings() -> void:
 	var farms := 2 if low_quality() else 4
 	for f in farms:
-		var c := _spot(45.0, 120.0)
+		var c := _spot(55.0, 140.0)
 		if c == Vector3.INF:
 			continue
-		var yaw := atan2(-c.x, -(c.z + 40.0)) + _rng.randf_range(-0.4, 0.4)   # mirando al circuito
+		var yaw := atan2(circuit.world_center.x - c.x, circuit.world_center.y - c.z) + _rng.randf_range(-0.4, 0.4)   # mirando al circuito
 		var basis := Basis(Vector3.UP, yaw)
-		_place(Buildings3D.farmhouse(_rng), c, yaw, 9.0)
-		_place(Buildings3D.barn(_rng), c + basis * Vector3(16.0, 0, -6.0), yaw + PI * 0.5, 13.0)
-		_place(Buildings3D.farm_windmill(_rng), c + basis * Vector3(-10.0, 0, -9.0), yaw, 4.0)
-		_place(Buildings3D.farm_props(_rng), c + basis * Vector3(18.0, 0, 14.0), yaw, 10.0)
+		if not _place(Buildings3D.farmhouse(_rng), c, yaw, 10.0):
+			continue
+		roads.add_lane(c + basis * Vector3(0, 0, 9.0), basis.z)
+		_place(Buildings3D.barn(_rng), c + basis * Vector3(22.0, 0, -10.0), yaw + PI * 0.5, 14.0)
+		_place(Buildings3D.grain_bins(_rng), c + basis * Vector3(-16.0, 0, -18.0), yaw, 9.0)
+		_place(Buildings3D.machine_shed(_rng), c + basis * Vector3(4.0, 0, -30.0), yaw, 10.0)
+		_place(Buildings3D.farm_windmill(_rng), c + basis * Vector3(-14.0, 0, -2.0), yaw, 4.0)
+		_place(Buildings3D.farm_props(_rng), c + basis * Vector3(26.0, 0, 16.0), yaw, 10.0)
 	for i in (3 if low_quality() else 7):
-		var c := _spot(40.0, 140.0)
+		var c := _spot(40.0, 150.0)
 		if c != Vector3.INF:
 			var cy := _rng.randf() * TAU
 			if not _place(Buildings3D.cabin(_rng), c, cy, 6.0):
 				continue
 			var wp := Buildings3D.woodpile(_rng)
-			wp.position = c + Basis(Vector3.UP, cy) * Vector3(4.2, 0, 1.0)
+			wp.position = c + Basis(Vector3.UP, cy) * Vector3(4.6, 0, 1.0)
 			wp.position.y = circuit.ground_y(wp.position.x, wp.position.z)
 			wp.rotation.y = cy + PI * 0.5
 			add_child(wp)
 	for i in 2:
-		var c := _spot(70.0, 160.0)
+		var c := _spot(60.0, 160.0)
 		if c != Vector3.INF:
-			_place(Buildings3D.stone_windmill(_rng), c, atan2(-c.x, -(c.z + 40.0)), 6.0)
+			_place(Buildings3D.machine_shed(_rng), c, atan2(circuit.world_center.x - c.x, circuit.world_center.y - c.z), 10.0)
 
 
 func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> bool:
-	if pos == Vector3.INF or _blocked(pos.x, pos.z) or circuit.near_track(pos.x, pos.z) < radius + 14.0:
+	if pos == Vector3.INF or _blocked(pos.x, pos.z) or circuit.near_track(pos.x, pos.z) < radius + 14.0 or _blocked_ring(pos, radius * 0.8):
 		n.free()
 		return false
 	# Asienta la construcción en el punto más bajo de su planta (el zócalo cubre la pendiente).
@@ -565,7 +568,7 @@ func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> bool:
 	n.position = Vector3(pos.x, y, pos.z)
 	n.rotation.y = yaw
 	add_child(n)
-	_keep_out.append(Vector3(pos.x, pos.z, radius + 3.0))
+	_keep(pos.x, pos.z, radius + 3.0)
 	var rotor := n.get_node_or_null("Rotor") as Node3D
 	if rotor:
 		rotor.set_meta("spin", n.get_meta("spin", 1.0))

@@ -8,6 +8,9 @@ extends Node3D
 const HALF_W := 8.5          ## m: medio ancho de la pista.
 const STEP := 1.0            ## m entre secciones.
 const BANK_MAX := 0.12       ## rad de peralte máximo.
+const WALL_H := 14.0         ## m que sube la valla invisible sobre la pista.
+const WALL_T := 1.6          ## m de grosor de la valla invisible.
+const GROUND_MARGIN := 140.0 ## m de campo alrededor del trazado (después vienen las montañas).
 ## Charcos en la pista: (fracción de la vuelta, desplazamiento lateral, medio largo, medio ancho).
 const PUDDLES := [
 	Vector4(0.2, -3.0, 3.6, 1.8), Vector4(0.27, 3.5, 2.4, 1.4), Vector4(0.45, 0.5, 4.5, 2.5),
@@ -15,13 +18,15 @@ const PUDDLES := [
 	Vector4(0.9, -1.5, 2.0, 1.2), Vector4(0.95, 4.0, 2.6, 1.5),
 ]
 
-## Trazado (x, z) en metros, en el sentido de la carrera.
+## Trazado (x, z) en metros, en el sentido de la carrera (unos 1,7 km por vuelta).
 const CONTROL := [
-	Vector2(0, 0), Vector2(90, 0), Vector2(140, 10), Vector2(170, -15), Vector2(175, -55),
-	Vector2(150, -85), Vector2(110, -80), Vector2(85, -55), Vector2(55, -70), Vector2(50, -110),
-	Vector2(75, -140), Vector2(60, -175), Vector2(10, -185), Vector2(-40, -165), Vector2(-60, -130),
-	Vector2(-100, -125), Vector2(-140, -100), Vector2(-160, -55), Vector2(-150, -10), Vector2(-110, 20),
-	Vector2(-60, 25), Vector2(-25, 15),
+	Vector2(0, 0), Vector2(110, 0), Vector2(165, 12), Vector2(205, -10), Vector2(225, -55),
+	Vector2(210, -100), Vector2(170, -115), Vector2(135, -95), Vector2(110, -60), Vector2(75, -50),
+	Vector2(50, -80), Vector2(60, -125), Vector2(95, -150), Vector2(140, -165), Vector2(185, -185),
+	Vector2(200, -225), Vector2(170, -260), Vector2(115, -265), Vector2(60, -240), Vector2(10, -250),
+	Vector2(-40, -270), Vector2(-95, -255), Vector2(-120, -215), Vector2(-100, -175), Vector2(-60, -160),
+	Vector2(-35, -125), Vector2(-60, -95), Vector2(-110, -100), Vector2(-160, -120), Vector2(-200, -95),
+	Vector2(-215, -50), Vector2(-195, -5), Vector2(-150, 20), Vector2(-95, 25), Vector2(-45, 15),
 ]
 
 var points: PackedVector3Array = PackedVector3Array()   ## Centro de la pista cada STEP m.
@@ -31,6 +36,8 @@ var curve := Curve3D.new()
 var mud_from: float = 0.0
 var mud_to: float = 0.0
 var _banks: PackedFloat32Array = PackedFloat32Array()
+var world_center := Vector2.ZERO   ## Centro del trazado (el campo y las montañas giran en torno a él).
+var world_r: float = 0.0             ## Radio que abarca todo el trazado.
 var _rng := RandomNumberGenerator.new()
 
 
@@ -75,6 +82,13 @@ func _sample_centerline() -> void:
 			pos += STEP
 		carry = seg - (pos - STEP)
 	length = flat.size() * STEP
+	var lo := flat[0]
+	var hi := flat[0]
+	for p in flat:
+		lo = lo.min(p)
+		hi = hi.max(p)
+	world_center = (lo + hi) * 0.5
+	world_r = maxf(hi.x - lo.x, hi.y - lo.y) * 0.5 + HALF_W
 	# Features a lo largo de la vuelta (en metros desde la salida).
 	mud_from = length * 0.66
 	mud_to = mud_from + 22.0
@@ -121,9 +135,15 @@ func height_at(d: float) -> float:
 	var h := 0.0
 	# 1) Mesa de salto tras la recta de salida.
 	h += 2.4 * _ramp(d, 30.0, 37.0) * (1.0 - _ramp(d, 50.0, 60.0))
-	# 2) Lomas (whoops).
+	# 2) Lomas (whoops): una tanda tras la salida y otra en la recta del oeste.
 	if d > 100.0 and d < 140.0:
 		h += 0.4 * (0.5 - 0.5 * cos((d - 100.0) / 6.0 * TAU))
+	var w2 := length * 0.8
+	if d > w2 and d < w2 + 42.0:
+		h += 0.45 * (0.5 - 0.5 * cos((d - w2) / 6.0 * TAU))
+	# Segunda mesa de salto, más larga.
+	var t2 := length * 0.44
+	h += 2.0 * _ramp(d, t2, t2 + 8.0) * (1.0 - _ramp(d, t2 + 24.0, t2 + 34.0))
 	# 3) Doble salto: despegue y aterrizaje separados por un hueco.
 	var dj := length * 0.36
 	h += 2.2 * _ramp(d, dj, dj + 7.0) * (1.0 - _ramp(d, dj + 7.0, dj + 10.0))
@@ -265,10 +285,11 @@ func _build_ground(visual: bool) -> void:
 	if not visual:
 		return
 	var cell := 3.0
-	var x0 := -260.0
-	var z0 := -260.0
-	var nx := int(520.0 / cell) + 1
-	var nz := int(460.0 / cell) + 1
+	var half := world_r + GROUND_MARGIN
+	var x0 := world_center.x - half
+	var z0 := world_center.y - half
+	var nx := int(half * 2.0 / cell) + 1
+	var nz := nx
 	# Distancia aproximada a la pista por celdas (sellos alrededor de cada punto del trazado).
 	var near := PackedFloat32Array()
 	near.resize(nx * nz)
@@ -340,9 +361,23 @@ func _build_ground(visual: bool) -> void:
 	_near = near
 	_grid = {"x0": x0, "z0": z0, "cell": cell, "nx": nx, "nz": nz}
 	_ground_v = V
+	# Distancia lejana (más allá de lo sellado) en una rejilla gruesa: para repartir granjas y bosques.
+	_far_cell = 15.0
+	_far_n = int(half * 2.0 / _far_cell) + 1
+	_far.resize(_far_n * _far_n)
+	for i in _far_n:
+		for j in _far_n:
+			var q := Vector2(x0 + i * _far_cell, z0 + j * _far_cell)
+			var best := INF
+			for k in range(0, points.size(), 6):
+				best = minf(best, q.distance_squared_to(Vector2(points[k].x, points[k].z)))
+			_far[i * _far_n + j] = sqrt(best)
 
 
 var _near := PackedFloat32Array()
+var _far := PackedFloat32Array()
+var _far_cell: float = 15.0
+var _far_n: int = 0
 var _grid: Dictionary = {}
 var _ground_v: Array = []
 
@@ -353,15 +388,29 @@ func near_track(x: float, z: float) -> float:
 		return 60.0
 	var i := clampi(int(round((x - float(_grid.x0)) / float(_grid.cell))), 0, int(_grid.nx) - 1)
 	var j := clampi(int(round((z - float(_grid.z0)) / float(_grid.cell))), 0, int(_grid.nz) - 1)
-	return _near[i * int(_grid.nz) + j]
+	var dn: float = _near[i * int(_grid.nz) + j]
+	if dn < 58.0 or _far.is_empty():
+		return dn
+	var fi := clampi(int(round((x - float(_grid.x0)) / _far_cell)), 0, _far_n - 1)
+	var fj := clampi(int(round((z - float(_grid.z0)) / _far_cell)), 0, _far_n - 1)
+	return maxf(58.0, _far[fi * _far_n + fj])
 
 
 func ground_y(x: float, z: float) -> float:
 	if _ground_v.is_empty():
 		return 0.0
-	var i := clampi(int(round((x - float(_grid.x0)) / float(_grid.cell))), 0, int(_grid.nx) - 1)
-	var j := clampi(int(round((z - float(_grid.z0)) / float(_grid.cell))), 0, int(_grid.nz) - 1)
-	return (_ground_v[i][j] as Vector3).y
+	# Interpolada entre los vértices de la celda (los caminos y objetos quedan pegados al suelo).
+	var fx := clampf((x - float(_grid.x0)) / float(_grid.cell), 0.0, float(_grid.nx) - 1.001)
+	var fz := clampf((z - float(_grid.z0)) / float(_grid.cell), 0.0, float(_grid.nz) - 1.001)
+	var i := int(fx)
+	var j := int(fz)
+	var tx := fx - i
+	var tz := fz - j
+	var y00: float = (_ground_v[i][j] as Vector3).y
+	var y10: float = (_ground_v[i + 1][j] as Vector3).y
+	var y01: float = (_ground_v[i][j + 1] as Vector3).y
+	var y11: float = (_ground_v[i + 1][j + 1] as Vector3).y
+	return lerpf(lerpf(y00, y10, tx), lerpf(y01, y11, tx), tz)
 
 
 ## Vallas invisibles a los lados (la cerca de madera visible va encima). Son una pared continua
@@ -389,9 +438,10 @@ func _build_walls() -> void:
 		for s: float in [-1.0, 1.0]:
 			var edge_h := maxf(a.y, b.y)
 			var bs := BoxShape3D.new()
-			bs.size = Vector3(0.6, edge_h + 3.6, seg_len + 1.2)
+			# Alta (nadie la salta en un salto) y gruesa (no se atraviesa a toda velocidad).
+			bs.size = Vector3(WALL_T, edge_h + WALL_H + 0.6, seg_len + 1.2)
 			var mid := (a + b) * 0.5
-			var pos: Vector3 = Vector3(mid.x, (edge_h + 3.6) * 0.5 - 0.6, mid.z) + right * (HALF_W + 0.15 + 0.3) * s
+			var pos: Vector3 = Vector3(mid.x, (edge_h + WALL_H + 0.6) * 0.5 - 0.6, mid.z) + right * (HALF_W + 0.15 + WALL_T * 0.5) * s
 			if _hits_track(pos, i):
 				continue
 			var cs := CollisionShape3D.new()
@@ -404,7 +454,7 @@ func _build_walls() -> void:
 func _hits_track(pos: Vector3, near_i: int) -> bool:
 	for k in range(-40, 41, 2):
 		var p := points[posmod(near_i + k, points.size())]
-		if Vector2(p.x - pos.x, p.z - pos.z).length() < HALF_W + 0.2:
+		if Vector2(p.x - pos.x, p.z - pos.z).length() < HALF_W + WALL_T * 0.5 + 0.2:
 			return true
 	return false
 

@@ -118,18 +118,18 @@ func _build_ui() -> void:
 	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui.add_child(veil)
 	var col := VBoxContainer.new()
-	col.position = Vector2(90, 70)
+	col.position = Vector2(64, 56)
 	col.add_theme_constant_override("separation", 6)
 	_ui.add_child(col)
-	var tag := _label("MOTOCROSS  3D", 26, ORANGE)
+	var tag := _label("MOTOCROSS  3D", 18, ORANGE)
 	tag.add_theme_constant_override("outline_size", 0)
 	col.add_child(tag)
-	var title := _label("MOTOSTITH", 128, Color.WHITE)
+	var title := _label("MOTOSTITH", 82, Color.WHITE)
 	title.add_theme_color_override("font_shadow_color", Color(PURPLE, 0.9))
-	title.add_theme_constant_override("shadow_offset_x", 6)
-	title.add_theme_constant_override("shadow_offset_y", 6)
+	title.add_theme_constant_override("shadow_offset_x", 4)
+	title.add_theme_constant_override("shadow_offset_y", 4)
 	col.add_child(title)
-	for bar: Array in [[520.0, 8.0, ORANGE], [380.0, 5.0, PURPLE]]:
+	for bar: Array in [[330.0, 5.0, ORANGE], [240.0, 3.0, PURPLE]]:
 		var p := Panel.new()
 		p.custom_minimum_size = Vector2(bar[0], bar[1])
 		p.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -139,9 +139,9 @@ func _build_ui() -> void:
 		sb.anti_aliasing = true
 		p.add_theme_stylebox_override("panel", sb)
 		col.add_child(p)
-	col.add_child(UITheme.spacer(40))
+	col.add_child(UITheme.spacer(26))
 	_buttons = VBoxContainer.new()
-	_buttons.add_theme_constant_override("separation", 16)
+	_buttons.add_theme_constant_override("separation", 10)
 	col.add_child(_buttons)
 	_buttons.add_child(_menu_button("CARRERA", "4 pilotos · 3 vueltas", _race))
 	_buttons.add_child(_menu_button("EN LÍNEA", "hasta 4 jugadores", _online))
@@ -153,26 +153,26 @@ func _build_ui() -> void:
 	picker.anchor_top = 1.0
 	picker.anchor_right = 1.0
 	picker.anchor_bottom = 1.0
-	picker.offset_left = -500
-	picker.offset_top = -130
-	picker.offset_right = -40
-	picker.offset_bottom = -50
+	picker.offset_left = -360
+	picker.offset_top = -96
+	picker.offset_right = -36
+	picker.offset_bottom = -40
 	picker.alignment = BoxContainer.ALIGNMENT_CENTER
-	picker.add_theme_constant_override("separation", 18)
+	picker.add_theme_constant_override("separation", 12)
 	_ui.add_child(picker)
 	picker.add_child(_arrow("◀", -1))
 	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(240, 0)
+	box.custom_minimum_size = Vector2(170, 0)
 	picker.add_child(box)
-	box.add_child(_label("COLOR DE TU MOTO", 18, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_CENTER))
-	_color_label = _label("", 40, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(_label("COLOR DE TU MOTO", 12, Color(1, 1, 1, 0.6), HORIZONTAL_ALIGNMENT_CENTER))
+	_color_label = _label("", 26, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
 	box.add_child(_color_label)
 	picker.add_child(_arrow("▶", 1))
 	_refresh_color()
 	var hint := _label("Enter / clic para elegir  ·  ◀ ▶ color  ·  Esc volver", 18, Color(1, 1, 1, 0.45))
 	hint.anchor_top = 1.0
 	hint.anchor_bottom = 1.0
-	hint.position = Vector2(90, -50)
+	hint.position = Vector2(64, -34)
 	_ui.add_child(hint)
 	(_buttons.get_child(0) as Button).grab_focus.call_deferred()
 
@@ -185,7 +185,7 @@ func _label(text: String, size: int, color: Color, align: HorizontalAlignment = 
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", color)
 	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
-	l.add_theme_constant_override("outline_size", 8)
+	l.add_theme_constant_override("outline_size", maxi(2, size / 10))
 	return l
 
 
@@ -195,9 +195,9 @@ func _menu_button(text: String, sub: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = "  " + text
 	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.custom_minimum_size = Vector2(470, 78)
+	b.custom_minimum_size = Vector2(320, 50)
 	b.add_theme_font_override("font", UITheme.heading_font())
-	b.add_theme_font_size_override("font_size", 40)
+	b.add_theme_font_size_override("font_size", 24)
 	b.add_theme_color_override("font_color", Color.WHITE)
 	b.add_theme_color_override("font_hover_color", Color.WHITE)
 	b.add_theme_color_override("font_focus_color", Color.WHITE)
@@ -208,24 +208,24 @@ func _menu_button(text: String, sub: String, action: Callable) -> Button:
 	b.add_theme_stylebox_override("focus", hot)
 	b.add_theme_stylebox_override("pressed", _pill(Color(PURPLE, 0.95), Color(1, 1, 1, 0.5)))
 	if sub != "":
-		var s := _label(sub.to_upper(), 16, Color(1, 1, 1, 0.55))
+		var s := _label(sub.to_upper(), 11, Color(1, 1, 1, 0.55))
 		s.anchor_left = 1.0
 		s.anchor_right = 1.0
-		s.offset_left = -230
-		s.offset_right = -26
-		s.offset_top = 28
+		s.offset_left = -170
+		s.offset_right = -20
+		s.offset_top = 19
 		s.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		s.add_theme_constant_override("outline_size", 0)
 		s.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		b.add_child(s)
 	b.pressed.connect(action)
 	b.mouse_entered.connect(b.grab_focus)
-	b.focus_entered.connect(func() -> void: _nudge(b, 26.0))
+	b.focus_entered.connect(func() -> void: _nudge(b, 14.0))
 	b.focus_exited.connect(func() -> void: _nudge(b, 0.0))
 	return b
 
 
-func _pill(fill: Color, border: Color, radius: int = 39) -> StyleBoxFlat:
+func _pill(fill: Color, border: Color, radius: int = 25) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = fill
 	sb.set_corner_radius_all(radius)
@@ -234,10 +234,10 @@ func _pill(fill: Color, border: Color, radius: int = 39) -> StyleBoxFlat:
 	sb.anti_aliasing_size = 1.2
 	sb.border_color = border
 	sb.set_border_width_all(2)
-	sb.content_margin_left = 30
+	sb.content_margin_left = 20
 	sb.shadow_color = Color(0, 0, 0, 0.3)
-	sb.shadow_size = 14
-	sb.shadow_offset = Vector2(0, 4)
+	sb.shadow_size = 8
+	sb.shadow_offset = Vector2(0, 3)
 	return sb
 
 
@@ -249,10 +249,11 @@ func _nudge(b: Control, x: float) -> void:
 func _arrow(text: String, dir: int) -> Button:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size = Vector2(70, 70)
-	b.add_theme_font_size_override("font_size", 30)
+	b.custom_minimum_size = Vector2(44, 44)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	b.add_theme_font_size_override("font_size", 18)
 	for st: Array in [["normal", Color(0.08, 0.05, 0.14, 0.78), Color(1, 1, 1, 0.15)], ["hover", Color(ORANGE, 0.95), Color(1, 1, 1, 0.5)], ["pressed", Color(PURPLE, 0.95), Color(1, 1, 1, 0.5)], ["focus", Color(ORANGE, 0.95), Color(1, 1, 1, 0.5)]]:
-		var sb := _pill(st[1], st[2], 35)
+		var sb := _pill(st[1], st[2], 22)
 		sb.content_margin_left = 0
 		b.add_theme_stylebox_override(st[0], sb)
 	b.focus_mode = Control.FOCUS_NONE
@@ -320,14 +321,14 @@ func _options() -> void:
 	var panel := PanelContainer.new()
 	panel.add_theme_stylebox_override("panel", _panel_box())
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 22)
+	box.add_theme_constant_override("separation", 14)
 	panel.add_child(box)
-	box.add_child(_label("OPCIONES", 52, Color.WHITE))
+	box.add_child(_label("OPCIONES", 34, Color.WHITE))
 	var s: Dictionary = SaveManager.data.settings
 	var quality := CheckButton.new()
 	quality.text = "Gráficos altos (sombras, reflejos, hierba)"
 	quality.button_pressed = not bool(s.get("performance_mode", false))
-	quality.add_theme_font_size_override("font_size", 26)
+	quality.add_theme_font_size_override("font_size", 19)
 	quality.toggled.connect(func(on: bool) -> void:
 		s["performance_mode"] = not on
 		SaveManager.commit()
@@ -336,17 +337,17 @@ func _options() -> void:
 	var full := CheckButton.new()
 	full.text = "Pantalla completa"
 	full.button_pressed = DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
-	full.add_theme_font_size_override("font_size", 26)
+	full.add_theme_font_size_override("font_size", 19)
 	full.toggled.connect(func(on: bool) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED))
 	box.add_child(full)
-	box.add_child(_label("Volumen", 24, Color(1, 1, 1, 0.7)))
+	box.add_child(_label("Volumen", 18, Color(1, 1, 1, 0.7)))
 	var vol := HSlider.new()
 	vol.min_value = 0.0
 	vol.max_value = 1.0
 	vol.step = 0.05
 	vol.value = db_to_linear(AudioServer.get_bus_volume_db(0))
-	vol.custom_minimum_size = Vector2(520, 30)
+	vol.custom_minimum_size = Vector2(380, 24)
 	vol.value_changed.connect(func(v: float) -> void: AudioServer.set_bus_volume_db(0, linear_to_db(maxf(v, 0.001))))
 	box.add_child(vol)
 	var back := _menu_button("VOLVER", "", _close_overlay)
@@ -385,6 +386,6 @@ func _close_overlay() -> void:
 
 
 func _panel_box() -> StyleBoxFlat:
-	var sb := _pill(Color(0.05, 0.03, 0.1, 0.94), Color(1, 1, 1, 0.12), 28)
-	sb.set_content_margin_all(44)
+	var sb := _pill(Color(0.05, 0.03, 0.1, 0.94), Color(1, 1, 1, 0.12), 20)
+	sb.set_content_margin_all(30)
 	return sb

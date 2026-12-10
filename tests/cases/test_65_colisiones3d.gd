@@ -15,7 +15,7 @@ func run() -> void:
 	# 1) Contra la valla: acelerar y girar hacia un lado hasta tocarla, luego seguir pegado.
 	for i in int(6.0 * Engine.physics_ticks_per_second):
 		b.throttle = 1.0
-		b.steer_input = 0.22 if b.wall_hits == 0 else 0.08   # roce en ángulo bajo, como en carrera
+		b.steer_input = -0.22 if b.wall_hits == 0 else -0.08   # roce en ángulo bajo (la salida gira a la derecha)
 		if i > int(3.0 * Engine.physics_ticks_per_second):
 			s.min_v = minf(float(s.min_v), b.speed())
 		await get_tree().physics_frame
@@ -56,4 +56,38 @@ func run() -> void:
 	log_line("marcha atrás: %.1f m/s hacia atrás" % v_back)
 	check(v_back > 1.5, "con S y la moto parada, retrocede")
 	check(v_back < 4.0, "la marcha atrás es lenta")
+
+	# 4) No se puede salir de la pista: las vallas no tienen huecos ni se saltan, y quien
+	#    salga volando hacia un lado vuelve a la pista.
+	var c: Circuit3D = race.circuit
+	var space := rb.get_world_3d().direct_space_state
+	var holes := 0
+	for i in 400:
+		var ex := c.transform_at(c.length * i / 400.0)
+		for sd: float in [-1.0, 1.0]:
+			for h: float in [0.3, 2.0, 5.0, 9.0]:
+				var q := PhysicsRayQueryParameters3D.create(ex.origin + ex.basis.x * sd * (Circuit3D.HALF_W - 1.0) + Vector3.UP * h, ex.origin + ex.basis.x * sd * (Circuit3D.HALF_W + 3.0) + Vector3.UP * h)
+				q.collision_mask = 1
+				if space.intersect_ray(q).is_empty():
+					holes += 1
+	log_line("huecos en las vallas: %d" % holes)
+	check(holes == 0, "las vallas cierran toda la pista y son más altas que cualquier salto")
+	var max_out := 0.0
+	for side: float in [-1.0, 1.0]:
+		var fx := c.transform_at(300.0, side * 5.0)
+		rb.global_transform = fx
+		rb.global_position.y += 1.0
+		rb.linear_velocity = fx.basis.x * side * 22.0 + Vector3.UP * 14.0 - fx.basis.z * 15.0
+		rb.angular_velocity = Vector3.ZERO
+		for k in 360:
+			await get_tree().physics_frame
+			var off := c.offset_of(rb.global_position)
+			var cen := c.curve.sample_baked(off)
+			max_out = maxf(max_out, Vector2(rb.global_position.x - cen.x, rb.global_position.z - cen.z).length())
+	var off2 := c.offset_of(rb.global_position)
+	var cen2 := c.curve.sample_baked(off2)
+	var lat2 := Vector2(rb.global_position.x - cen2.x, rb.global_position.z - cen2.z).length()
+	log_line("lanzada hacia la valla: se alejó %.1f m del centro (borde %.1f), termina a %.1f m" % [max_out, Circuit3D.HALF_W, lat2])
+	check(lat2 < Circuit3D.HALF_W, "lanzada contra la valla, la moto termina dentro de la pista")
+	check(max_out < Circuit3D.HALF_W + 3.0, "la moto nunca llega al campo")
 	race.queue_free()

@@ -488,11 +488,19 @@ func respawn() -> void:
 
 
 var _pending_respawn: bool = false
+var _once_xf: Variant = null   ## Reaparición puntual (sin cambiar el punto de reaparición).
+
+
+## Vuelve a la pista en xf, una sola vez (p. ej. tras salirse de las vallas).
+func respawn_at(xf: Transform3D) -> void:
+	_once_xf = xf
+	respawn()
 
 
 func _apply_respawn(st: PhysicsDirectBodyState3D) -> void:
 	_pending_respawn = false
-	st.transform = _respawn_xf
+	st.transform = _once_xf if _once_xf != null else _respawn_xf
+	_once_xf = null
 	st.linear_velocity = Vector3.ZERO
 	st.angular_velocity = Vector3.ZERO
 	_prev_comp = [0.0, 0.0]

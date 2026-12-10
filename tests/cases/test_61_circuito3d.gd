@@ -11,7 +11,7 @@ func run() -> void:
 	add_child(race)
 	var c := race.circuit
 	log_line("circuito: %.0f m, %d puntos" % [c.length, c.points.size()])
-	check_between(c.length, 450.0, 1000.0, "longitud de vuelta de un circuito compacto")
+	check_between(c.length, 1400.0, 2200.0, "vuelta larga (unos 1,7 km)")
 	check(c.points[0].distance_to(c.points[c.points.size() - 1]) < 2.0, "el trazado es cerrado")
 	var crashes := [0, 0, 0, 0]
 	for i in race.bikes.size():

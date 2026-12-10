@@ -39,10 +39,14 @@ func _physics_process(delta: float) -> void:
 			continue
 		var off := circuit.offset_of(b.global_position)
 		r.offset = off
-		# Fuera del circuito o bajo el suelo: vuelve a la pista.
+		# Fuera de las vallas o bajo el suelo: vuelve enseguida a la pista, junto al punto por
+		# donde salió (no se puede correr por el campo).
 		var center := circuit.curve.sample_baked(off)
-		if b.global_position.y < -6.0 or Vector2(b.global_position.x - center.x, b.global_position.z - center.z).length() > 22.0:
-			b.respawn()
+		var lat := Vector2(b.global_position.x - center.x, b.global_position.z - center.z).length()
+		if b.global_position.y < center.y - 6.0 or lat > Circuit3D.HALF_W + 1.0:
+			var back := circuit.transform_at(off)
+			back.origin.y += 0.6
+			b.respawn_at(back)
 			continue
 		if r.finished:
 			continue
