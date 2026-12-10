@@ -17,6 +17,8 @@ enum State { RIDING, CRASHED }
 var throttle: float = 0.0
 var brake_f: float = 0.0
 var brake_r: float = 0.0
+var reverse_input: float = 0.0   ## 0..1: marcha atrás (S con la moto casi parada).
+var _rev_hold: float = 0.0
 var steer_input: float = 0.0
 var rider_lean: float = 0.0          ## +1 = peso atrás (levantar), −1 = adelante.
 var player_controlled: bool = true
@@ -124,6 +126,7 @@ func _physics_process(delta: float) -> void:
 func _read_player_input() -> void:
 	if state != State.RIDING:
 		throttle = 0.0
+		reverse_input = 0.0
 		return
 	throttle = Input.get_action_strength(InputConfig.ACCELERATE)
 	var b := Input.get_action_strength(InputConfig.BRAKE)
@@ -137,6 +140,17 @@ func _read_player_input() -> void:
 	rider_lean = clampf(Input.get_action_strength(InputConfig.LEAN3D_BACK) - Input.get_action_strength(InputConfig.LEAN3D_FORWARD), -1.0, 1.0)
 	# Freno trasero aparte (derrapes): Espacio o B.
 	brake_r = maxf(b * 0.6, Input.get_action_strength(InputConfig.BRAKE_REAR))
+	# Marcha atrás: manteniendo el freno con la moto parada (sin acelerar), empieza a retroceder
+	# despacio; al soltarlo, vuelve a frenar normal. Sirve para salir de una valla o un atasco.
+	var v_f := linear_velocity.dot(-global_basis.z)
+	if b > 0.3 and throttle < 0.05 and (v_f < 1.0 or reverse_input > 0.0):
+		_rev_hold += get_physics_process_delta_time()
+	else:
+		_rev_hold = 0.0
+	reverse_input = b if _rev_hold > 0.35 else 0.0
+	if reverse_input > 0.0:
+		brake_f = 0.0
+		brake_r = 0.0
 	if Input.is_action_just_pressed(InputConfig.SHIFT_UP):
 		shift_up()
 	if Input.is_action_just_pressed(InputConfig.SHIFT_DOWN):
@@ -190,6 +204,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		drive *= 0.15
 	if v_fwd < -0.5 and thr > 0.0:
 		drive = t.drive_force * _throttle_s   # sale hacia delante si iba marcha atrás
+	if riding and reverse_input > 0.0:
+		drive = -t.drive_force * 0.35 * reverse_input * (1.0 - smoothstep(2.0, 3.5, -v_fwd))   # hasta ~12 km/h
 
 	# Ruedas.
 	var anchors := [Vector3(0, 0.12, -t.wheelbase * 0.5), Vector3(0, 0.12, t.wheelbase * 0.5)]
@@ -258,7 +274,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var f_long := 0.0
 		if not front:
 			f_long += drive
-			if thr < 0.05 and absf(v_long) > 0.5:
+			if thr < 0.05 and reverse_input <= 0.0 and absf(v_long) > 0.5:
 				f_long -= signf(v_long) * t.engine_brake
 		var bk := (brake_f * t.brake_front) if front else (brake_r * t.brake_rear)
 		if riding and bk > 0.0:
@@ -319,6 +335,10 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			var v_side := v.dot(right)
 			var drift := clampf(brake_r, 0.0, 1.0)
 			st.apply_central_force(-right * v_side * mass * t.arcade_grip * (1.0 - drift * 0.75))
+			if reverse_input > 0.0:
+				# Marcha atrás estable (una moto empujada hacia atrás tiende a cruzarse).
+				st.apply_torque(Vector3.UP * (steer_input * 0.8 - yaw_rate) * t.arcade_turn * 3.0 * t.inertia.y)
+				st.apply_central_force(-right * v_side * mass * t.arcade_grip * 2.0)
 		# Mantener rumbo con la dirección también en el aire (pequeño giro de cadera).
 		if not on_ground:
 			st.apply_torque(Vector3.UP * (-steer_input * 1.2 - yaw_rate * 0.8) * t.inertia.y)
@@ -390,6 +410,9 @@ func _soft_contacts(st: PhysicsDirectBodyState3D, dt: float) -> void:
 		if into > 0.0:
 			v += n * into
 		v *= 1.0 - 0.35 * dt   # roce: pierde algo de velocidad
+		# Valla blanda: parada contra ella, la empuja suavemente hacia la pista (no se queda atascada).
+		if Vector2(v.x, v.z).length() < 2.0 and reverse_input <= 0.0:
+			v += n * 1.2 * dt * 10.0 * maxf(0.0, 1.0 - v.dot(n))
 		wall = true
 	if not wall and not bike:
 		return

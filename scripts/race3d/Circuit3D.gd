@@ -193,8 +193,8 @@ func _build_track(visual: bool) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var faces := PackedVector3Array()
-	var dirt := Color(0.43, 0.32, 0.21)
-	var side := Color(0.38, 0.28, 0.19)
+	var dirt := Color(0.3, 0.21, 0.14)
+	var side := Color(0.27, 0.19, 0.13)
 	var mud := Color(0.24, 0.16, 0.09)
 	for i in n:
 		var r0: Array = rows[i]
@@ -319,7 +319,7 @@ func _build_ground(visual: bool) -> void:
 			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
 			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
 			if d < 9.0:
-				c = c.lerp(Color(0.42, 0.33, 0.23), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
+				c = c.lerp(Color(0.3, 0.22, 0.15), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
 			c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
 			cr.append(c)
 		V.append(vr)
@@ -501,8 +501,8 @@ func _visual_track_mesh(rights: Array[Vector3]) -> ArrayMesh:
 	bumps.seed = 23
 	bumps.frequency = 0.25
 	var cols := 28
-	var dirt := Color(0.43, 0.32, 0.21)
-	var side := Color(0.38, 0.28, 0.19)
+	var dirt := Color(0.3, 0.21, 0.14)
+	var side := Color(0.27, 0.19, 0.13)
 	var mud := Color(0.24, 0.16, 0.09)
 	var rows: Array = []
 	var colors: Array = []

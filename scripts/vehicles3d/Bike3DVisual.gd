@@ -167,7 +167,7 @@ static func _make_dust() -> CPUParticles3D:
 	p.scale_amount_max = 1.3
 	p.scale_amount_curve = _grow(0.5, 1.9)
 	p.angle_max = 360.0
-	p.color_ramp = _ramp(Color(0.76, 0.65, 0.5, 0.2), Color(0.84, 0.76, 0.64, 0.0))
+	p.color_ramp = _ramp(Color(0.6, 0.5, 0.38, 0.2), Color(0.7, 0.62, 0.5, 0.0))
 	p.mesh = _soft_quad(0.9)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p

@@ -276,11 +276,12 @@ static func pine_mesh(seed_v: int) -> ArrayMesh:
 
 
 ## Arbusto: racimos de hojas en media esfera, sin tronco.
-static func bush_mesh() -> ArrayMesh:
-	if _cache.has("bush"):
-		return _cache["bush"]
+static func bush_mesh(seed_v: int = 17) -> ArrayMesh:
+	var key := "bush_%d" % seed_v
+	if _cache.has(key):
+		return _cache[key]
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 17
+	rng.seed = seed_v
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	# Arbusto: varios lóbulos irregulares (no una bola), racimos pequeños e inclinados, más
@@ -288,9 +289,9 @@ static func bush_mesh() -> ArrayMesh:
 	var cc := Vector3(0, 0.45, 0)
 	var cr := Vector3(1.1, 0.8, 1.1)
 	var lobes: Array[Vector3] = []
-	for l in 4:
+	for l in rng.randi_range(3, 6):
 		lobes.append(Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(0.25, 0.7), rng.randf_range(-0.55, 0.55)))
-	for i in 46:
+	for i in rng.randi_range(40, 60):
 		var lobe: Vector3 = lobes[i % lobes.size()]
 		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 1), rng.randf_range(-1, 1)).normalized()
 		var c := lobe + dir * rng.randf_range(0.25, 0.6)
@@ -302,7 +303,20 @@ static func bush_mesh() -> ArrayMesh:
 		_card(st, c, up.cross(right).normalized() * sz, up, cc, cr, rng.randf_range(0.9, 1.08))
 	var mesh := st.commit()
 	mesh.surface_set_material(0, foliage_material(leaf_texture()))
-	_cache["bush"] = mesh
+	# Ramitas leñosas que asoman por debajo de las hojas.
+	var wood := SurfaceTool.new()
+	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for l in lobes.size():
+		var lobe: Vector3 = lobes[l]
+		var base := Vector3(rng.randf_range(-0.12, 0.12), 0, rng.randf_range(-0.12, 0.12))
+		var side := (lobe - base).cross(Vector3.UP).normalized() * 0.025
+		for p: Vector3 in [base - side, lobe, base + side, base + side, lobe, base - side]:
+			wood.set_normal(Vector3.UP)
+			wood.set_uv(Vector2(0.5, p.y))
+			wood.add_vertex(p)
+	wood.commit(mesh)
+	mesh.surface_set_material(1, bark_material())
+	_cache[key] = mesh
 	return mesh
 
 
@@ -394,4 +408,68 @@ static func flower_mesh() -> ArrayMesh:
 	m.set_shader_parameter("fade_dist", 45.0)
 	mesh.surface_set_material(0, m)
 	_cache["flower_m"] = mesh
+	return mesh
+
+
+## Rama/palo torcido para cercas rústicas: eje que se dobla en varios tramos, grosor que
+## adelgaza, sección irregular y algún muñón de rama cortada. Largo 1 en +Z (travesaños, se
+## estira con la escala) o `length` m en +Y (estacas).
+static func branch_mesh(seed_v: int, upright: bool, length: float = 1.0, r0: float = 0.06, r1: float = 0.04) -> ArrayMesh:
+	var key := "branch_%d_%s_%.2f" % [seed_v, upright, length]
+	if _cache.has(key):
+		return _cache[key]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 7
+	var sides := 7
+	var axis := Vector3.UP if upright else Vector3.BACK
+	var side_a := Vector3.RIGHT
+	var side_b := axis.cross(side_a)
+	var off := Vector2.ZERO
+	var ring_prev: Array[Vector3] = []
+	var bump: Array[float] = []
+	for k in sides:
+		bump.append(rng.randf_range(0.82, 1.15))
+	for s in segs + 1:
+		var t := float(s) / segs
+		if s > 0:
+			off += Vector2(rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * (0.022 if upright else 0.03)
+		var c := axis * t * length + side_a * off.x + side_b * off.y
+		var r := lerpf(r0, r1, t) * (1.0 + 0.1 * sin(t * 17.0 + seed_v))
+		var ring: Array[Vector3] = []
+		for k in sides + 1:
+			var a := TAU * k / sides
+			var kk := k % sides
+			ring.append(c + (side_a * cos(a) + side_b * sin(a)) * r * bump[kk])
+		if s > 0:
+			for k in sides:
+				var v0 := float(s - 1) / segs * length * 3.0
+				var v1 := t * length * 3.0
+				var q := [ring_prev[k], ring_prev[k + 1], ring[k + 1], ring[k]]
+				var uv := [Vector2(float(k) / sides, v0), Vector2(float(k + 1) / sides, v0), Vector2(float(k + 1) / sides, v1), Vector2(float(k) / sides, v1)]
+				for i in [0, 2, 1, 0, 3, 2]:
+					st.set_uv(uv[i])
+					st.add_vertex(q[i])
+		ring_prev = ring
+		# Muñón de rama cortada.
+		if s > 0 and s < segs and rng.randf() < 0.3:
+			var dir := (side_a * rng.randf_range(-1, 1) + side_b * rng.randf_range(-1, 1)).normalized()
+			var base := c
+			var tip := c + (dir * 0.12 + axis * 0.05)
+			var rr := r * 0.5
+			for k in 5:
+				var a0 := TAU * k / 5.0
+				var a1 := TAU * (k + 1) / 5.0
+				var p0 := base + (side_a * cos(a0) + side_b * sin(a0)) * rr
+				var p1 := base + (side_a * cos(a1) + side_b * sin(a1)) * rr
+				for p: Vector3 in [p0, tip, p1]:
+					st.set_uv(Vector2(0.5, 0.5))
+					st.add_vertex(p)
+	st.generate_normals()
+	st.generate_tangents()
+	var mesh := st.commit()
+	mesh.surface_set_material(0, bark_material())
+	_cache[key] = mesh
 	return mesh

@@ -40,4 +40,20 @@ func run() -> void:
 		await get_tree().physics_frame
 	log_line("choque lateral: caídas jugador %d, rival %d" % [int(s.crashes), int(rc.n)])
 	check(int(s.crashes) == 0 and int(rc.n) == 0, "un choque lateral entre motos no tira a nadie")
+
+	# 3) Marcha atrás: con la moto parada, mantener el freno la hace retroceder despacio.
+	var rb: Bike3D = race.player
+	rb.global_transform = race.circuit.transform_at(20.0)
+	rb.global_position.y += 0.6
+	rb.linear_velocity = Vector3.ZERO
+	rb.angular_velocity = Vector3.ZERO
+	await wait_sim(1.5)
+	rb.player_controlled = true
+	Input.action_press(InputConfig.BRAKE)
+	await wait_sim(2.5)
+	Input.action_release(InputConfig.BRAKE)
+	var v_back := -rb.linear_velocity.dot(-rb.global_basis.z)
+	log_line("marcha atrás: %.1f m/s hacia atrás" % v_back)
+	check(v_back > 1.5, "con S y la moto parada, retrocede")
+	check(v_back < 4.0, "la marcha atrás es lenta")
 	race.queue_free()

@@ -305,61 +305,86 @@ func _rocks() -> void:
 			bushes.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.2, s * 0.8, s * 1.2)), p + Vector3(0, -0.1, 0)))
 			bc.append(Color(0.5, 0.5, 0.5).lerp(Color(0.58, 0.55, 0.42), _rng.randf()))
 	_mm(World3DView._lumpy(41, 0.3, 14, 9, 0.5), rocks, rc, _rock_mat())
-	_mm(Foliage3D.bush_mesh(), bushes, bc, null)
+	# Tres tipos de arbusto y matas altas de hierba silvestre, repartidos al azar.
+	var groups: Array = [[], [], [], []]
+	var gcols: Array = [[], [], [], []]
+	for i in bushes.size():
+		var g := _rng.randi() % 4
+		var xf := bushes[i]
+		if g == 3:
+			xf = Transform3D(xf.basis.scaled(Vector3(2.2, 3.0, 2.2)), xf.origin + Vector3(0, 0.08, 0))
+		(groups[g] as Array).append(xf)
+		(gcols[g] as Array).append(bc[i].lerp(Color(0.62, 0.56, 0.38), 0.3 if g == 1 else 0.0))
+	var meshes := [Foliage3D.bush_mesh(17), Foliage3D.bush_mesh(29), Foliage3D.bush_mesh(53), Foliage3D.grass_mesh()]
+	for g in 4:
+		var gx: Array[Transform3D] = []
+		gx.assign(groups[g])
+		var gc: Array[Color] = []
+		gc.assign(gcols[g])
+		_mm(meshes[g], gx, gc, null, g < 3)
 
 
-## Cerca de madera sobre las vallas invisibles: postes y dos tablas.
+## Cerca rústica de ramas sobre las vallas invisibles.
 func _fence() -> void:
-	# Cerca de madera curtida a la intemperie: postes cuadrados aserrados (algunos torcidos),
-	# dos tablas clavadas por el lado de la pista con algo de comba y alguna
-	# tabla rota o caída.
-	var post := BoxMesh.new()
-	post.size = Vector3(0.13, 1.3, 0.13)
-	var rail := BoxMesh.new()
-	rail.size = Vector3(0.035, 0.15, 1.0)
-	var posts: Array[Transform3D] = []
-	var post_c: Array[Color] = []
-	var rails: Array[Transform3D] = []
-	var rail_c: Array[Color] = []
+	# Cerca rústica de ramas: estacas torcidas clavadas a mano, sin alinear, y palos largos
+	# atados encima que se cruzan y sobresalen; grosor y color de corteza irregulares.
+	var stakes := [Foliage3D.branch_mesh(3, true, 1.45, 0.07, 0.05), Foliage3D.branch_mesh(4, true, 1.35, 0.06, 0.045), Foliage3D.branch_mesh(5, true, 1.55, 0.075, 0.05)]
+	var poles := [Foliage3D.branch_mesh(11, false, 1.0, 0.055, 0.035), Foliage3D.branch_mesh(12, false, 1.0, 0.05, 0.03), Foliage3D.branch_mesh(13, false, 1.0, 0.06, 0.04)]
+	var sx: Array = [[], [], []]
+	var sc: Array = [[], [], []]
+	var px: Array = [[], [], []]
+	var pc: Array = [[], [], []]
 	var pts := circuit.points
-	var seg := 3
-	var wood := Color(0.5, 0.42, 0.33)
-	var grey := Color(0.48, 0.46, 0.42)
+	var bark := Color(0.5, 0.5, 0.5)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 91
 	for s in [-1.0, 1.0]:
 		var prev := Vector3.INF
-		for i in range(0, pts.size(), seg):
+		var i := 0
+		while i < pts.size():
+			var step := rng.randi_range(2, 4)
 			var a := pts[i]
-			var b := pts[(i + seg) % pts.size()]
+			var b := pts[(i + 3) % pts.size()]
 			var fwd := Vector3(b.x - a.x, 0, b.z - a.z).normalized()
 			var right := fwd.cross(Vector3.UP)
-			var p: Vector3 = Vector3(a.x, 0, a.z) + right * (Circuit3D.HALF_W + 2.4) * s
-			p.y = circuit.ground_y(p.x, p.z) - 0.05
+			var p: Vector3 = Vector3(a.x, 0, a.z) + right * (Circuit3D.HALF_W + 2.4 + rng.randf_range(-0.25, 0.25)) * s
+			p.y = circuit.ground_y(p.x, p.z) - 0.15
 			if circuit._hits_track(p, i):
 				prev = Vector3.INF
+				i += step
 				continue
-			var tilt := Basis(Vector3(randf() - 0.5, 0, randf() - 0.5).normalized(), randf() * 0.05)
-			var ph := randf_range(0.92, 1.08)
-			posts.append(Transform3D(tilt * Basis(Vector3.UP, atan2(fwd.x, fwd.z) + randf_range(-0.08, 0.08)).scaled(Vector3(1, ph, 1)), p + Vector3(0, 0.6 * ph, 0)))
-			post_c.append(wood.lerp(grey, randf()).darkened(randf() * 0.3))
-			if prev != Vector3.INF and prev.distance_to(p) < 7.0:
+			var k := rng.randi() % 3
+			var tilt := Basis(Vector3(rng.randf() - 0.5, 0, rng.randf() - 0.5).normalized(), rng.randf_range(0.02, 0.14))
+			(sx[k] as Array).append(Transform3D(tilt * Basis(Vector3.UP, rng.randf() * TAU), p))
+			(sc[k] as Array).append(bark.lerp(Color(0.62, 0.58, 0.5), rng.randf()).darkened(rng.randf() * 0.25))
+			if prev != Vector3.INF and prev.distance_to(p) < 6.0:
 				var d: Vector3 = p - prev
-				var face: Vector3 = -right * s * 0.085   # tablas clavadas del lado de la pista
-				for h in [0.48, 1.0]:
-					var r := randf()
-					if r < 0.03:
-						continue   # tabla que falta
-					var dd: Vector3 = d + Vector3(0, randf_range(-0.04, 0.04), 0)
-					var c: Vector3 = (prev + p) * 0.5 + Vector3(0, h, 0) + face
-					if r < 0.06 and h > 0.9:
-						# Tabla desclavada por un extremo, colgando.
-						dd = d + Vector3(0, -0.55, 0)
-						c += Vector3(0, -0.27, 0)
-					rails.append(Transform3D(_rail_basis(dd).scaled(Vector3(1, randf_range(0.85, 1.1), 1.04)), c))
-					rail_c.append(wood.lerp(grey, randf_range(0.2, 0.9)).darkened(randf() * 0.25))
+				for h: float in [rng.randf_range(0.42, 0.6), rng.randf_range(0.9, 1.15)]:
+					if rng.randf() < 0.04:
+						continue
+					var kk := rng.randi() % 3
+					var dd: Vector3 = d * rng.randf_range(1.1, 1.3) + Vector3(0, rng.randf_range(-0.12, 0.12), 0)
+					var c: Vector3 = (prev + p) * 0.5 - dd * 0.5 + Vector3(0, h, 0) - right * s * 0.09
+					var bs := _rail_basis(dd)
+					bs = Basis(bs.z.normalized(), rng.randf() * TAU) * bs   # gira el palo sobre su eje
+					(px[kk] as Array).append(Transform3D(bs, c))
+					(pc[kk] as Array).append(bark.lerp(Color(0.6, 0.55, 0.46), rng.randf()).darkened(rng.randf() * 0.2))
 			prev = p
-	var wm := _wood_mat()
-	_mm(post, posts, post_c, wm, true, 140.0)
-	_mm(rail, rails, rail_c, wm, true, 140.0)
+			i += step
+	var fm := Foliage3D.bark_material().duplicate() as StandardMaterial3D
+	fm.vertex_color_use_as_albedo = true
+	fm.albedo_color = Color(0.66, 0.56, 0.46)
+	for k in 3:
+		var a1: Array[Transform3D] = []
+		a1.assign(sx[k])
+		var c1: Array[Color] = []
+		c1.assign(sc[k])
+		_mm(stakes[k], a1, c1, fm, true, 140.0)
+		var a2: Array[Transform3D] = []
+		a2.assign(px[k])
+		var c2: Array[Color] = []
+		c2.assign(pc[k])
+		_mm(poles[k], a2, c2, fm, true, 140.0)
 
 
 ## Franjas de bosque denso a lo lejos (entre el campo y las montañas): sin sombras, muy baratas.
@@ -488,25 +513,6 @@ static func _rock_mat() -> StandardMaterial3D:
 	m.uv1_triplanar = true
 	m.uv1_scale = Vector3(0.6, 0.6, 0.6)
 	m.roughness = 0.92
-	return m
-
-
-## Madera curtida: veta estirada a lo largo de la pieza, grietas y relieve; mate.
-static func _wood_mat() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	var grain := Circuit3D.noise_tex(0.05, 61, 256)
-	var ramp := Gradient.new()
-	ramp.set_color(0, Color(0.55, 0.55, 0.55))
-	ramp.set_color(1, Color.WHITE)
-	grain.color_ramp = ramp
-	m.albedo_texture = grain
-	m.uv1_triplanar = true
-	m.uv1_scale = Vector3(6.0, 0.35, 6.0)
-	m.normal_enabled = true
-	m.normal_texture = Circuit3D.normal_tex(0.05, 61, 256, 4.0)
-	m.normal_scale = 0.8
-	m.roughness = 0.93
 	return m
 
 

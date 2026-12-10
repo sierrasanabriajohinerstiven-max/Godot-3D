@@ -44,6 +44,17 @@ void fragment() {
 	col = mix(col, base * vec3(1.12, 1.1, 1.06), loose * 0.6);              // suelta y seca: más clara
 	col = mix(col, base * vec3(0.72, 0.7, 0.68), line * 0.55);             // trazada compactada/húmeda
 	col *= 1.0 - tracks * 0.12;
+	// Tierra de motocross: humedad en manchas grandes (más oscura), terrones sueltos con borde
+	// en sombra y costra seca más clara, y grietas finas en lo seco.
+	float damp = smoothstep(0.35, 0.75, big * 0.7 + mid * 0.3);
+	col *= mix(1.08, 0.82, damp);
+	float cl = texture(stones, uv * 1.3 + vec2(0.31, 0.77)).r;
+	float clod = smoothstep(0.3, 0.12, cl) * smoothstep(0.4, 0.65, texture(grain, uv * 0.5 + 0.2).r) * (0.4 + 0.6 * loose + 0.4 * (1.0 - line));
+	float clod_edge = smoothstep(0.34, 0.26, cl) - smoothstep(0.26, 0.16, cl);
+	col = mix(col, base * vec3(1.18, 1.12, 1.04) * (0.9 + 0.2 * fine), clod * 0.7);
+	col *= 1.0 - clod_edge * 0.35 * smoothstep(0.4, 0.65, texture(grain, uv * 0.5 + 0.2).r);
+	float crack = smoothstep(0.03, 0.0, abs(texture(stones, uv * 0.8).r - 0.42)) * (1.0 - damp) * (1.0 - line) * 0.6;
+	col *= 1.0 - crack * 0.45;
 	vec3 stone_col = vec3(0.52, 0.5, 0.47) * (0.8 + 0.4 * texture(grain, uv * 3.0).r);
 	col = mix(col, stone_col, stone * 0.85);
 	// Charcos: agua turbia casi espejo (refleja cielo y entorno), orilla de barro mojado más
@@ -75,7 +86,8 @@ void fragment() {
 	// Relieve: grano fino + piedras + surcos, atenuado a lo lejos para evitar parpadeo.
 	vec3 nf = texture(n_fine, uv * 0.9).xyz;
 	vec3 ns = texture(n_stones, uv * 0.55).xyz;
-	vec3 n = normalize(vec3((nf.xy - 0.5) * (1.0 - line * 0.5) + (ns.xy - 0.5) * stone * 1.5, 1.0));
+	vec3 nc = texture(n_stones, uv * 1.3 + vec2(0.31, 0.77)).xyz;
+	vec3 n = normalize(vec3((nf.xy - 0.5) * (1.0 - line * 0.5) * 1.3 + (ns.xy - 0.5) * stone * 1.5 + (nc.xy - 0.5) * clod * 2.2, 1.0));
 	float fade = 1.0 - smoothstep(25.0, 90.0, cam_dist);
 	vec2 rp = uv * 0.7;
 	vec3 r1 = texture(n_fine, rp + vec2(TIME * 0.03, TIME * 0.02)).xyz;
