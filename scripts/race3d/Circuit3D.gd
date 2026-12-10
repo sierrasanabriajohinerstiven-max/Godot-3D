@@ -181,8 +181,8 @@ func _build_track(visual: bool) -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var faces := PackedVector3Array()
-	var dirt := Color(0.55, 0.37, 0.22)
-	var side := Color(0.45, 0.3, 0.18)
+	var dirt := Color(0.43, 0.32, 0.21)
+	var side := Color(0.38, 0.28, 0.19)
 	var mud := Color(0.24, 0.16, 0.09)
 	for i in n:
 		var r0: Array = rows[i]
@@ -228,6 +228,11 @@ func _build_track(visual: bool) -> void:
 		sm.set_shader_parameter("grain", noise_tex(0.08, 3, 256))
 		sm.set_shader_parameter("clods", noise_tex(0.02, 9, 256))
 		sm.set_shader_parameter("half_w", HALF_W)
+		sm.set_shader_parameter("n_fine", normal_tex(0.09, 5, 512, 6.0))
+		sm.set_shader_parameter("n_stones", normal_tex(0.12, 13, 512, 10.0, true))
+		var cells := normal_tex(0.12, 13, 512, 1.0, true)
+		cells.as_normal_map = false
+		sm.set_shader_parameter("stones", cells)
 		mi.material_override = sm
 		body.add_child(mi)
 
@@ -253,6 +258,8 @@ func _build_ground(visual: bool) -> void:
 	var near := PackedFloat32Array()
 	near.resize(nx * nz)
 	near.fill(60.0)
+	var near_y := PackedFloat32Array()   # altura de la pista más cercana: el terreno pasa por debajo
+	near_y.resize(nx * nz)
 	for k in range(0, points.size(), 2):
 		var p := points[k]
 		var ci := int((p.x - x0) / cell)
@@ -268,6 +275,7 @@ func _build_ground(visual: bool) -> void:
 				var idx := ii * nz + jj
 				if dd < near[idx]:
 					near[idx] = dd
+					near_y[idx] = p.y
 	var noise := FastNoiseLite.new()
 	noise.seed = 11
 	noise.frequency = 0.012
@@ -277,8 +285,8 @@ func _build_ground(visual: bool) -> void:
 	cnoise.frequency = 0.03
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var grass := Color(0.36, 0.66, 0.2)
-	var dry := Color(0.58, 0.64, 0.28)
+	var grass := Color(0.22, 0.32, 0.11)
+	var dry := Color(0.4, 0.39, 0.2)
 	var V: Array = []
 	var C: Array = []
 	for i in nx:
@@ -290,18 +298,20 @@ func _build_ground(visual: bool) -> void:
 			var d: float = near[i * nz + j]
 			var k := smoothstep(20.0, 60.0, d)
 			var y := -0.02 + k * (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0
+			if d < HALF_W + 6.0:
+				y = minf(y, near_y[i * nz + j] - 0.25 - HALF_W * sin(BANK_MAX) * (1.0 - smoothstep(HALF_W + 1.0, HALF_W + 6.0, d)))   # bajo el borde peraltado
 			vr.append(Vector3(x, y, z))
 			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
 			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
 			if d < 9.0:
-				c = c.lerp(Color(0.5, 0.36, 0.22), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
+				c = c.lerp(Color(0.42, 0.33, 0.23), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
 			c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
 			cr.append(c)
 		V.append(vr)
 		C.append(cr)
 	for i in nx - 1:
 		for j in nz - 1:
-			World3DView._quad4(st, V[i][j], V[i][j + 1], V[i + 1][j + 1], V[i + 1][j], C[i][j], C[i][j + 1], C[i + 1][j + 1], C[i + 1][j])
+			World3DView._quad4(st, V[i][j], V[i + 1][j], V[i + 1][j + 1], V[i][j + 1], C[i][j], C[i + 1][j], C[i + 1][j + 1], C[i][j + 1])   # cara hacia arriba
 	st.index()
 	st.generate_normals()
 	var mi := MeshInstance3D.new()
@@ -445,4 +455,16 @@ static func noise_tex(freq: float, seed_v: int, size: int) -> NoiseTexture2D:
 	t.seamless = true
 	t.generate_mipmaps = true
 	t.noise = nz
+	return t
+
+## Mapa de normales a partir de ruido (relieve fino sin texturas externas).
+static func normal_tex(freq: float, seed_v: int, size: int, strength: float, cellular: bool = false) -> NoiseTexture2D:
+	var t := noise_tex(freq, seed_v, size)
+	if cellular:
+		var nz := t.noise as FastNoiseLite
+		nz.noise_type = FastNoiseLite.TYPE_CELLULAR
+		nz.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+		nz.fractal_octaves = 1
+	t.as_normal_map = true
+	t.bump_strength = strength
 	return t

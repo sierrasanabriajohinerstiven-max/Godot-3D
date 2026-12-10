@@ -19,9 +19,9 @@ void fragment() {
 	float n2 = texture(detail, wpos.xz * 0.03 + vec2(0.4, 0.1)).r;
 	float n3 = texture(detail, vec2(wpos.x + wpos.z, wpos.y * 3.0) * 0.02).r;
 	float slope = 1.0 - clamp(wnorm.y, 0.0, 1.0);
-	vec3 forest = mix(vec3(0.13, 0.27, 0.13), vec3(0.22, 0.34, 0.17), n2);
-	vec3 meadow = vec3(0.36, 0.48, 0.22);
-	vec3 rock = mix(vec3(0.36, 0.34, 0.36), vec3(0.55, 0.52, 0.5), n3);
+	vec3 forest = mix(vec3(0.07, 0.13, 0.07), vec3(0.13, 0.19, 0.09), n2);
+	vec3 meadow = vec3(0.24, 0.3, 0.13);
+	vec3 rock = mix(vec3(0.3, 0.28, 0.27), vec3(0.47, 0.44, 0.4), n3);
 	rock *= 0.85 + 0.3 * n2;
 	vec3 snow = vec3(0.93, 0.95, 1.0) * (0.92 + 0.08 * n2);
 	float h = wpos.y;
@@ -30,6 +30,15 @@ void fragment() {
 	col = mix(col, rock, max(smoothstep(tree_line - 8.0, tree_line + 8.0, h), smoothstep(0.45, 0.7, slope)));
 	float snow_k = smoothstep(snow_line - 10.0 + n2 * 22.0, snow_line + n2 * 22.0, h) * (1.0 - smoothstep(0.55, 0.8, slope));
 	col = mix(col, snow, snow_k);
+	// Bruma atmosférica: lo lejano se aclara y azula (perspectiva aérea).
+	float dist = length(wpos - CAMERA_POSITION_WORLD);
+	col = mix(col, vec3(0.55, 0.64, 0.76), smoothstep(200.0, 620.0, dist) * 0.55);
 	ALBEDO = col;
 	ROUGHNESS = mix(0.95, 0.6, snow_k);
+	// Relieve fino: estratos y grietas en la roca, grumos en el bosque.
+	float e = 0.6;
+	float hx = texture(detail, (wpos.xz + vec2(e, 0.0)) * 0.03).r - n2;
+	float hz = texture(detail, (wpos.xz + vec2(0.0, e)) * 0.03).r - n2;
+	vec3 bump = (VIEW_MATRIX * vec4(-hx * 2.2, 0.0, -hz * 2.2, 0.0)).xyz;
+	NORMAL = normalize(NORMAL + bump * (1.0 - snow_k * 0.6));
 }

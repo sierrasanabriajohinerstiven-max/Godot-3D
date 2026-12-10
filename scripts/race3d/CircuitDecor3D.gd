@@ -18,7 +18,7 @@ func build(p_circuit: Circuit3D) -> void:
 	if not low_quality():
 		_grass()
 	_rocks()
-	_clouds()
+
 	_fence()
 	_flags()
 	_tower(circuit.transform_at(circuit.length * 0.12, -(Circuit3D.HALF_W + 14.0)))
@@ -67,51 +67,63 @@ func _mm(mesh: Mesh, xfs: Array[Transform3D], cols: Array[Color], mat: Material,
 		add_child(mi)
 
 func _environment() -> void:
-	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.16, 0.42, 0.88)
-	sky_mat.sky_horizon_color = Color(0.66, 0.8, 0.95)
-	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color
-	sky_mat.ground_bottom_color = Color(0.3, 0.4, 0.3)
-	sky_mat.sun_angle_max = 8.0
+	# Iluminación realista: cielo con atmósfera y nubes, sol de media tarde (sombras largas),
+	# tonemapping fílmico AgX, oclusión ambiental (SSAO), luz rebotada (SSIL) y una niebla
+	# atmosférica que azula lo lejano. Lo que el renderer no soporta (web/móvil) se ignora solo.
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky_real.gdshader")
+	sky_mat.set_shader_parameter("cloud_noise", Circuit3D.noise_tex(0.012, 77, 512))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	var env := Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.34
+	env.ambient_light_energy = 0.55
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.88
-	env.tonemap_white = 1.2
+	env.tonemap_exposure = 0.92
+	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.15
-	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.04
+	var high := not low_quality()
+	env.ssao_enabled = high
+	env.ssao_radius = 1.2
+	env.ssao_intensity = 1.6
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.6
+	env.ssil_enabled = high
+	env.ssil_radius = 4.0
+	env.ssil_intensity = 0.8
 	env.glow_enabled = true
-	env.glow_intensity = 0.15
-	env.glow_hdr_threshold = 1.2
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	env.glow_intensity = 0.4
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.6
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.62, 0.74, 0.9)
-	env.fog_density = 0.0011
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.64, 0.74, 0.86)
+	env.fog_sun_scatter = 0.25
+	env.fog_density = 0.0009
+	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42.0, -35.0, 0.0)
-	sun.light_color = Color(1.0, 0.94, 0.82)
-	sun.light_energy = 1.0
-	sun.shadow_enabled = not low_quality()
-	sun.shadow_blur = 1.5
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 60.0
+	sun.rotation_degrees = Vector3(-34.0, -35.0, 0.0)
+	sun.light_color = Color(1.0, 0.93, 0.82)
+	sun.light_energy = 1.4
+	sun.light_angular_distance = 0.6   # penumbra realista
+	sun.shadow_enabled = high
+	sun.shadow_blur = 1.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 180.0
+	sun.directional_shadow_blend_splits = true
+	sun.directional_shadow_fade_start = 0.85
 	add_child(sun)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-25.0, 140.0, 0.0)
-	fill.light_color = Color(0.6, 0.72, 1.0)
-	fill.light_energy = 0.18
-	fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-	add_child(fill)
 
 
 ## Anillo de montañas suaves con bosque, roca y nieve en las cumbres.
@@ -123,8 +135,8 @@ func _mountains() -> void:
 	noise.frequency = 0.006
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var na := 160 if low_quality() else 320
-	var nr := 14 if low_quality() else 28
+	var na := 160 if low_quality() else 480
+	var nr := 14 if low_quality() else 40
 	var forest := Color(0.2, 0.4, 0.2)
 	var rock := Color(0.48, 0.46, 0.5)
 	var snow := Color(0.94, 0.95, 0.98)
@@ -179,73 +191,49 @@ func _spot(min_d: float, max_d: float) -> Vector3:
 
 
 func _trees() -> void:
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.12
-	trunk.bottom_radius = 0.24
-	trunk.height = 1.0
-	trunk.radial_segments = 7
-	var trunks: Array[Transform3D] = []
-	var crowns: Array[Transform3D] = []
-	var crown_c: Array[Color] = []
-	var pines: Array[Transform3D] = []
-	var pine_c: Array[Color] = []
-	var leaf := Color(0.24, 0.52, 0.2)
+	# Árboles con hojas de verdad (tarjetas recortadas): 3 variantes de hoja ancha y 2 de pino,
+	# cada instancia con escala, giro y tinte propios para que no se note la repetición.
+	var kinds: Array[ArrayMesh] = [Foliage3D.broadleaf_mesh(1), Foliage3D.broadleaf_mesh(2), Foliage3D.broadleaf_mesh(3), Foliage3D.pine_mesh(4), Foliage3D.pine_mesh(5)]
+	var xfs: Array = [[], [], [], [], []]
+	var cols: Array = [[], [], [], [], []]
 	for i in (200 if low_quality() else 420):
 		var p := _spot(16.0, 60.0) if i < 300 else _spot(25.0, 60.0)
 		if p == Vector3.INF:
 			continue
-		var s := _rng.randf_range(0.9, 1.7)
-		var col := leaf.lerp(Color(0.45, 0.62, 0.2), _rng.randf() * 0.5).darkened(_rng.randf() * 0.15)
-		if _rng.randf() < 0.4:
-			trunks.append(Transform3D(Basis.from_scale(Vector3(s, 1.4 * s, s)), p + Vector3(0, 0.7 * s, 0)))
-			for t in 4:
-				var f := t / 4.0
-				var r := lerpf(1.7, 0.5, f) * s
-				pines.append(Transform3D(Basis(Vector3.UP, t * 0.8).scaled(Vector3(r, lerpf(1.7, 1.1, f) * s, r)), p + Vector3(0, (1.0 + f * 3.6) * s, 0)))
-				pine_c.append(col.darkened(0.15).lightened(f * 0.1))
-		else:
-			var th := 2.2 * s
-			trunks.append(Transform3D(Basis.from_scale(Vector3(s, th, s)), p + Vector3(0, th * 0.5, 0)))
-			var top := p + Vector3(0, th + 0.9 * s, 0)
-			for l in 5:
-				var a := TAU * l / 5.0 + _rng.randf()
-				var off := Vector3(cos(a) * 0.9 * s, _rng.randf_range(-0.3, 0.7) * s, sin(a) * 0.9 * s)
-				var bs := _rng.randf_range(1.0, 1.4) * s
-				crowns.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(bs, bs * 0.9, bs)), top + off))
-				crown_c.append(col.darkened(0.12 - off.y / s * 0.15))
-			crowns.append(Transform3D(Basis.from_scale(Vector3(1.4, 1.2, 1.4) * s), top + Vector3(0, 0.8 * s, 0)))
-			crown_c.append(col.lightened(0.08))
-	var bark := StandardMaterial3D.new()
-	bark.albedo_color = Color(0.4, 0.27, 0.17)
-	bark.roughness = 0.95
-	_mm(trunk, trunks, [], bark)
-	var leaves := World3DView._detail_mat(Vector3(1.4, 1.4, 1.4), 0.12, 0.78, 5.0)
-	leaves.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_mm(World3DView._lumpy(3, 0.2, 9, 5, 0.25), crowns, crown_c, leaves)
-	_mm(World3DView._pine_tier(), pines, pine_c, leaves)
+		var k := _rng.randi_range(3, 4) if _rng.randf() < 0.4 else _rng.randi_range(0, 2)
+		var s := _rng.randf_range(0.85, 1.35)
+		var tilt := Basis(Vector3(_rng.randf() - 0.5, 0, _rng.randf() - 0.5).normalized(), _rng.randf() * 0.04)
+		(xfs[k] as Array).append(Transform3D(tilt * Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.9, 1.15), s)), p))
+		var tint := Color(0.5, 0.5, 0.5).lerp(Color(0.56, 0.54, 0.42), _rng.randf()).darkened(_rng.randf() * 0.12)
+		(cols[k] as Array).append(tint)
+	for k in kinds.size():
+		var a: Array[Transform3D] = []
+		a.assign(xfs[k])
+		var c: Array[Color] = []
+		c.assign(cols[k])
+		_mm(kinds[k], a, c, null)
 
 
 func _grass() -> void:
-	var mesh := World3DView._grass_mesh()
-	var mat := World3DView._grass_material()
+	var mesh := Foliage3D.grass_mesh()
 	# Por tramos de la vuelta para poder ocultarlos lejos de la cámara.
 	var chunk := 60.0
 	var d := 0.0
 	while d < circuit.length:
 		var xfs: Array[Transform3D] = []
 		var cols: Array[Color] = []
-		for k in 260:
+		for k in 1100:
 			var xf := circuit.transform_at(d + _rng.randf() * chunk)
 			var side := -1.0 if _rng.randf() < 0.5 else 1.0
-			var lat := side * (Circuit3D.HALF_W + 2.5 + pow(_rng.randf(), 1.8) * 14.0)
+			var lat := side * (Circuit3D.HALF_W + 1.6 + pow(_rng.randf(), 1.6) * 16.0)
 			var p := xf.origin + xf.basis.x * lat
-			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 2.0:
+			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 1.2:
 				continue
-			p.y = circuit.ground_y(p.x, p.z) - 0.03
-			var s := _rng.randf_range(0.8, 1.6)
-			xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s, s)), p))
-			cols.append(Color(0.36, 0.62, 0.22).lerp(Color(0.6, 0.66, 0.28), _rng.randf() * 0.4))
-		_mm(mesh, xfs, cols, mat, false, 90.0)
+			p.y = circuit.ground_y(p.x, p.z) - 0.02
+			var s := _rng.randf_range(0.6, 1.3)
+			xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.8, 1.3), s)), p))
+			cols.append(Color(0.62, 0.62, 0.54).lerp(Color(0.72, 0.66, 0.46), _rng.randf() * 0.6))
+		_mm(mesh, xfs, cols, null, false, 60.0)
 		d += chunk
 
 
@@ -261,13 +249,13 @@ func _rocks() -> void:
 		if _rng.randf() < 0.45:
 			var s := _rng.randf_range(0.3, 1.3)
 			rocks.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.75, s)), p))
-			rc.append(Color(0.55, 0.53, 0.56).lightened(_rng.randf_range(-0.1, 0.12)))
+			rc.append(Color(0.46, 0.44, 0.41).lightened(_rng.randf_range(-0.12, 0.08)))
 		else:
 			var s := _rng.randf_range(0.5, 1.1)
-			bushes.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.2, s * 0.8, s * 1.2)), p + Vector3(0, s * 0.35, 0)))
-			bc.append(Color(0.22, 0.48, 0.2).lightened(_rng.randf_range(-0.05, 0.12)))
-	_mm(World3DView._lumpy(41, 0.3, 9, 5, 0.5), rocks, rc, World3DView._detail_mat(Vector3(1.5, 1.5, 1.5), 0.1, 0.6, 8.0))
-	_mm(World3DView._lumpy(53, 0.3, 10, 6, 0.4), bushes, bc, World3DView._detail_mat(Vector3(1.6, 1.6, 1.6), 0.15, 0.7, 6.0))
+			bushes.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.2, s * 0.8, s * 1.2)), p + Vector3(0, -0.1, 0)))
+			bc.append(Color(0.5, 0.5, 0.5).lerp(Color(0.58, 0.55, 0.42), _rng.randf()))
+	_mm(World3DView._lumpy(41, 0.3, 14, 9, 0.5), rocks, rc, _rock_mat())
+	_mm(Foliage3D.bush_mesh(), bushes, bc, null)
 
 
 ## Cerca de madera sobre las vallas invisibles: postes y dos tablas.
@@ -333,13 +321,6 @@ func _fence() -> void:
 
 ## Franjas de bosque denso a lo lejos (entre el campo y las montañas): sin sombras, muy baratas.
 func _far_forest() -> void:
-	var cone := CylinderMesh.new()
-	cone.top_radius = 0.0
-	cone.bottom_radius = 1.0
-	cone.height = 1.0
-	cone.radial_segments = 6
-	cone.rings = 1
-	var blob := World3DView._lumpy(5, 0.2, 7, 4, 0.3)
 	var pines: Array[Transform3D] = []
 	var pc: Array[Color] = []
 	var leafy: Array[Transform3D] = []
@@ -358,17 +339,16 @@ func _far_forest() -> void:
 			continue
 		var y := circuit.ground_y(x, z)
 		var h := randf_range(7.0, 13.0)
-		var col := Color(0.12, 0.27, 0.12).lerp(Color(0.2, 0.35, 0.15), randf())
+		var col := Color(0.46, 0.48, 0.46).lerp(Color(0.52, 0.52, 0.44), randf())
 		if randf() < 0.6:
-			pines.append(Transform3D(Basis.from_scale(Vector3(h * 0.28, h, h * 0.28)), Vector3(x, y + h * 0.5 + 1.0, z)))
+			pines.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3.ONE * h / 8.0), Vector3(x, y, z)))
 			pc.append(col)
 		else:
 			var r := h * 0.4
-			leafy.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(r, r * 0.9, r)), Vector3(x, y + r * 0.9, z)))
+			leafy.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3.ONE * r / 2.4), Vector3(x, y, z)))
 			lc.append(col.lightened(0.08))
-	var m := World3DView._detail_mat(Vector3(0.3, 0.3, 0.3), 0.1, 0.75, 3.0)
-	_mm(cone, pines, pc, m, false)
-	_mm(blob, leafy, lc, m, false)
+	_mm(Foliage3D.pine_mesh(4), pines, pc, null, false)
+	_mm(Foliage3D.broadleaf_mesh(2), leafy, lc, null, false)
 
 ## Base para una tabla (caja de 1 m en Z) que va de un poste al siguiente.
 static func _rail_basis(d: Vector3) -> Basis:
@@ -480,21 +460,20 @@ func _start_gate() -> void:
 	_box(g, Vector3((Circuit3D.HALF_W + 1.5) * 2.0, 1.0, 0.2), Vector3(0, 6.2, 0), bm)
 
 
-## Nubes de algodón (como en la pista clásica), altas y repartidas alrededor del circuito.
-func _clouds() -> void:
-	var xfs: Array[Transform3D] = []
-	var cols: Array[Color] = []
-	for i in 26:
-		var ang := randf() * TAU
-		var rad := randf_range(90.0, 380.0)
-		var c := Vector3(cos(ang) * rad, randf_range(60.0, 110.0), sin(ang) * rad - 40.0)
-		for k in randi_range(5, 9):
-			var r := randf_range(5.0, 11.0)
-			var off := Vector3(randf_range(-14.0, 14.0), randf_range(-1.5, 3.5), randf_range(-7.0, 7.0))
-			xfs.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3(r * 1.4, r * 0.6, r)), c + off))
-			cols.append(Color(0.96, 0.96, 0.98).darkened(randf() * 0.08 + (0.12 if off.y < 0.0 else 0.0)))
-	var m := World3DView._mat(Color.WHITE, 1.0)
+## Roca: textura y relieve triplanar (sin estirarse en ninguna cara), áspera y mate.
+static func _rock_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
-	m.emission_enabled = true
-	m.emission = Color(0.24, 0.24, 0.25)
-	_mm(World3DView._lumpy(11, 0.25, 14, 8), xfs, cols, m, false)
+	var alb := Circuit3D.noise_tex(0.08, 61, 256)
+	(alb.noise as FastNoiseLite).fractal_octaves = 6
+	alb.color_ramp = Gradient.new()
+	alb.color_ramp.set_color(0, Color(0.62, 0.6, 0.57))
+	alb.color_ramp.set_color(1, Color(1.1, 1.08, 1.04))
+	m.albedo_texture = alb
+	m.normal_enabled = true
+	m.normal_texture = Circuit3D.normal_tex(0.1, 62, 256, 14.0)
+	m.normal_scale = 1.3
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(0.6, 0.6, 0.6)
+	m.roughness = 0.92
+	return m

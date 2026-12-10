@@ -24,7 +24,7 @@ void fragment() {
 	vec3 base = COLOR.rgb;
 	float far_field = COLOR.a;
 	// Prado cercano.
-	vec3 lush = base * vec3(0.82, 1.02, 0.78);
+	vec3 lush = base * vec3(0.78, 0.92, 0.74);
 	vec3 dry = base * vec3(1.18, 1.08, 0.78);
 	vec3 col = mix(lush, dry, smoothstep(0.45, 0.75, big));
 	col *= 0.92 + 0.1 * fine + 0.1 * (mid - 0.5);
@@ -59,4 +59,5 @@ void fragment() {
 	float far_k = smoothstep(40.0, 140.0, dist);
 	ALBEDO = mix(col, mix(col, base * (0.9 + 0.1 * big), 0.4), far_k * (1.0 - far_field));
 	ROUGHNESS = 0.95;
+	SPECULAR = 0.15;
 }
