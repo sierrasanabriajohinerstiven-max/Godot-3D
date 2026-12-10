@@ -83,11 +83,11 @@ func _environment() -> void:
 	env.ambient_light_energy = 0.55
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.92
+	env.tonemap_exposure = 0.78
 	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.04
+	env.adjustment_contrast = 1.1
 	var high := not low_quality()
 	env.ssao_enabled = high
 	env.ssao_radius = 1.2
@@ -196,7 +196,7 @@ func _trees() -> void:
 	var kinds: Array[ArrayMesh] = [Foliage3D.broadleaf_mesh(1), Foliage3D.broadleaf_mesh(2), Foliage3D.broadleaf_mesh(3), Foliage3D.pine_mesh(4), Foliage3D.pine_mesh(5)]
 	var xfs: Array = [[], [], [], [], []]
 	var cols: Array = [[], [], [], [], []]
-	for i in (200 if low_quality() else 420):
+	for i in (200 if low_quality() else 520):
 		var p := _spot(16.0, 60.0) if i < 300 else _spot(25.0, 60.0)
 		if p == Vector3.INF:
 			continue
@@ -222,7 +222,9 @@ func _grass() -> void:
 	while d < circuit.length:
 		var xfs: Array[Transform3D] = []
 		var cols: Array[Color] = []
-		for k in 1100:
+		var fl: Array[Transform3D] = []
+		var fc: Array[Color] = []
+		for k in 1500:
 			var xf := circuit.transform_at(d + _rng.randf() * chunk)
 			var side := -1.0 if _rng.randf() < 0.5 else 1.0
 			var lat := side * (Circuit3D.HALF_W + 1.6 + pow(_rng.randf(), 1.6) * 16.0)
@@ -233,7 +235,11 @@ func _grass() -> void:
 			var s := _rng.randf_range(0.6, 1.3)
 			xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.8, 1.3), s)), p))
 			cols.append(Color(0.62, 0.62, 0.54).lerp(Color(0.72, 0.66, 0.46), _rng.randf() * 0.6))
+			if _rng.randf() < 0.14:
+				fl.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * _rng.randf_range(0.7, 1.3)), p + Vector3(_rng.randf_range(-0.4, 0.4), 0, _rng.randf_range(-0.4, 0.4))))
+				fc.append(Color(0.5, 0.5, 0.5))
 		_mm(mesh, xfs, cols, null, false, 60.0)
+		_mm(Foliage3D.flower_mesh(), fl, fc, null, false, 45.0)
 		d += chunk
 
 

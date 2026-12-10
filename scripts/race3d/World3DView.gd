@@ -1505,18 +1505,16 @@ static var _blob_tex: Texture2D = null
 
 
 static func _blob_texture() -> Texture2D:
+	# Imagen generada al momento: un GradientTexture2D se rellena de forma diferida y en los
+	# primeros cuadros se veía como un círculo negro opaco (la "bola negra" en la llanta).
 	if _blob_tex == null:
-		var g := Gradient.new()
-		g.set_color(0, Color(1, 1, 1, 1))
-		g.set_color(1, Color(1, 1, 1, 0))
-		var gt := GradientTexture2D.new()
-		gt.gradient = g
-		gt.fill = GradientTexture2D.FILL_RADIAL
-		gt.fill_from = Vector2(0.5, 0.5)
-		gt.fill_to = Vector2(1.0, 0.5)
-		gt.width = 64
-		gt.height = 64
-		_blob_tex = gt
+		var img := Image.create(64, 64, true, Image.FORMAT_RGBA8)
+		for y in 64:
+			for x in 64:
+				var d := Vector2(x - 31.5, y - 31.5).length() / 32.0
+				img.set_pixel(x, y, Color(1, 1, 1, clampf(1.0 - d, 0.0, 1.0)))
+		img.generate_mipmaps()
+		_blob_tex = ImageTexture.create_from_image(img)
 	return _blob_tex
 
 

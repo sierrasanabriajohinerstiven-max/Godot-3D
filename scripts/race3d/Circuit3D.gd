@@ -349,12 +349,19 @@ func ground_y(x: float, z: float) -> float:
 	return (_ground_v[i][j] as Vector3).y
 
 
-## Vallas invisibles a los lados (la cerca de madera visible va encima).
+## Vallas invisibles a los lados (la cerca de madera visible va encima). Son una pared continua
+## y lisa (sin esquinas entre tramos donde engancharse) y sin fricción: la moto que la toca
+## resbala a lo largo en vez de frenarse en seco y volcar.
 func _build_walls() -> void:
 	var body := StaticBody3D.new()
 	body.name = "Walls"
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.0
+	pm.bounce = 0.05
+	body.physics_material_override = pm
 	add_child(body)
-	var seg := 4
+	# Tramos cortos y solapados que siguen la curva: el lado interior queda casi liso.
+	var seg := 2
 	for i in range(0, points.size(), seg):
 		var a := points[i]
 		var b := points[(i + seg) % points.size()]
@@ -364,18 +371,16 @@ func _build_walls() -> void:
 			continue
 		fwd /= seg_len
 		var right := fwd.cross(Vector3.UP)
-		for s in [-1.0, 1.0]:
-			# Pared justo en el borde de la pista: no se puede salir ni caer por los taludes.
+		for s: float in [-1.0, 1.0]:
 			var edge_h := maxf(a.y, b.y)
-			var lat := HALF_W + 0.35
-			var cs := CollisionShape3D.new()
 			var bs := BoxShape3D.new()
-			bs.size = Vector3(0.4, edge_h + 3.0, seg_len + 0.6)
-			cs.shape = bs
+			bs.size = Vector3(0.6, edge_h + 3.6, seg_len + 1.2)
 			var mid := (a + b) * 0.5
-			var pos: Vector3 = Vector3(mid.x, (edge_h + 3.0) * 0.5 - 0.6, mid.z) + right * lat * s
+			var pos: Vector3 = Vector3(mid.x, (edge_h + 3.6) * 0.5 - 0.6, mid.z) + right * (HALF_W + 0.15 + 0.3) * s
 			if _hits_track(pos, i):
 				continue
+			var cs := CollisionShape3D.new()
+			cs.shape = bs
 			cs.transform = Transform3D(Basis(right, Vector3.UP, -fwd), pos)
 			body.add_child(cs)
 

@@ -46,6 +46,8 @@ var _crash_timer: float = 0.0
 var _respawn_xf: Transform3D
 var _fall_v: float = 0.0
 var _tilt_timer: float = 0.0
+var _contact_grace: float = 0.0     ## s: tras rozar una valla u otra moto no cuenta como caída.
+var wall_hits: int = 0                ## Para pruebas y estadísticas.
 
 
 func _ready() -> void:
@@ -56,6 +58,12 @@ func _ready() -> void:
 	center_of_mass = Vector3(0, tuning.com_height, 0)
 	inertia = tuning.inertia
 	can_sleep = false
+	contact_monitor = true
+	max_contacts_reported = 8
+	var pm := PhysicsMaterial.new()
+	pm.friction = 0.2
+	pm.bounce = 0.0
+	physics_material_override = pm
 	continuous_cd = true
 	angular_damp = 0.4
 	linear_damp = 0.0
@@ -138,6 +146,7 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		return
 	var dt := st.step
 	var t := tuning
+	_soft_contacts(st, dt)
 	var xf := st.transform
 	var up := xf.basis.y
 	var fwd := -xf.basis.z
@@ -324,9 +333,9 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	if on_ground:
 		if air_time > 0.25:
 			last_impact = _fall_v
-			if riding and _fall_v > t.crash_land_speed:
+			if riding and _fall_v > t.crash_land_speed and _contact_grace <= 0.0:
 				_crash("aterrizaje demasiado fuerte")
-			elif riding and _fall_v > 7.0 and up.dot(ground_n.normalized()) < cos(1.2):
+			elif riding and _contact_grace <= 0.0 and _fall_v > 7.0 and up.dot(ground_n.normalized()) < cos(1.2):
 				_crash("aterrizaje torcido (%.1f m/s, %.0f° con el suelo, z %.0f)" % [_fall_v, rad_to_deg(acos(clampf(up.dot(ground_n.normalized()), -1, 1))), xf.origin.z])
 		air_time = 0.0
 	else:
@@ -335,10 +344,64 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	# Caída por inclinación excesiva o moto volcada tocando el suelo.
 	if riding and acos(clampf(up.dot(Vector3.UP), -1.0, 1.0)) > t.crash_angle:
 		_tilt_timer += dt
-		if _tilt_timer > 0.35 and (on_ground or st.get_contact_count() > 0):
+		if _tilt_timer > 0.35 and _contact_grace <= 0.0 and (on_ground or st.get_contact_count() > 0):
 			_crash("se volcó")
 	else:
 		_tilt_timer = 0.0
+
+
+## Choques jugables (estilo arcade). Contra la valla: se quita la velocidad que va hacia ella,
+## se pierde un poco al rozar y la moto se alinea con la valla en vez de clavarse. Contra otra
+## moto: el motor de física resuelve el golpe y el roce no cuenta como caída (el online
+## interpola mejor sin correcciones extra). El suelo no cuenta.
+func _soft_contacts(st: PhysicsDirectBodyState3D, dt: float) -> void:
+	_contact_grace = maxf(_contact_grace - dt, 0.0)
+	if state != State.RIDING:
+		return
+	var v := st.linear_velocity
+	var wall := false
+	var bike := false
+	for i in st.get_contact_count():
+		var n := st.get_contact_local_normal(i)
+		if n.y > 0.6:
+			continue   # suelo o rampa
+		var other := st.get_contact_collider_object(i)
+		if other is Bike3D:
+			bike = true
+			continue
+		if not (other is StaticBody3D and (other as Node).name == "Walls"):
+			continue
+		# La normal debe apuntar de la valla hacia la moto. Según la versión, la posición del
+		# contacto viene en coordenadas globales o relativa al centro de la moto.
+		var cp := st.get_contact_local_position(i)
+		var away := -cp if cp.length() < 3.0 else st.transform.origin - cp
+		away.y = 0.0
+		if n.dot(away) < 0.0:
+			n = -n
+		n = Vector3(n.x, 0, n.z).normalized()
+		var into := v.dot(-n)
+		if into > 0.0:
+			v += n * into
+		v *= 1.0 - 0.35 * dt   # roce: pierde algo de velocidad
+		wall = true
+	if not wall and not bike:
+		return
+	if wall and _contact_grace <= 0.0 and v.length() > 3.0:
+		wall_hits += 1
+	_contact_grace = 0.6
+	if not wall:
+		return   # contra otra moto basta con no contar el roce como caída
+	var w := st.angular_velocity
+	var fwd := -st.transform.basis.z
+	var right := st.transform.basis.x
+	w -= fwd * w.dot(fwd) * 0.6
+	w -= right * w.dot(right) * 0.6
+	st.linear_velocity = v
+	var flat_v := Vector3(v.x, 0, v.z)
+	if flat_v.length() > 2.0:
+		var yaw_err := Vector3(fwd.x, 0, fwd.z).normalized().cross(flat_v.normalized()).y
+		w.y += yaw_err * 30.0 * dt
+	st.angular_velocity = w
 
 
 func _spin_wheel(i: int, v_long: float, dt: float) -> void:

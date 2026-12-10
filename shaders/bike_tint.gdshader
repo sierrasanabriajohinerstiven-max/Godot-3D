@@ -24,7 +24,17 @@ void fragment() {
 	float hd = min(abs(h.x - 0.05), 1.0 - abs(h.x - 0.05));
 	float k = smoothstep(0.1, 0.04, hd) * smoothstep(0.25, 0.45, h.y);
 	vec3 t = hsv2rgb(vec3(team_hsv.x, h.y * team_hsv.y, h.z * team_hsv.z));
-	ALBEDO = mix(c, t, k);
-	ROUGHNESS = 0.5;
-	SPECULAR = 0.5;
+	vec3 col = mix(c, t, k);
+	ALBEDO = col;
+	// Materiales por tipo de píxel: plástico de color brillante, metal (gris claro y poco
+	// saturado: horquilla, escape, radios), goma negra mate (neumáticos y asiento).
+	float lum = dot(c, vec3(0.299, 0.587, 0.114));
+	float metal = smoothstep(0.35, 0.5, lum) * (1.0 - smoothstep(0.7, 0.85, lum)) * (1.0 - smoothstep(0.08, 0.2, h.y)) * (1.0 - k);
+	float rubber = 1.0 - smoothstep(0.06, 0.16, lum);
+	METALLIC = metal * 0.85;
+	ROUGHNESS = mix(mix(0.32, 0.25, k), 0.85, rubber);
+	ROUGHNESS = mix(ROUGHNESS, 0.3, metal);
+	SPECULAR = mix(0.5, 0.25, rubber);
+	CLEARCOAT = k * 0.6;
+	CLEARCOAT_ROUGHNESS = 0.15;
 }
