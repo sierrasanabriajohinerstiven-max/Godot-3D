@@ -20,6 +20,7 @@ var mode: int = 0
 var orbit_yaw: float = 0.0
 var orbit_pitch: float = 0.0
 var input_enabled: bool = true
+var hold_orbit: bool = false   ## Solo desarrollo (capturas): mantiene el ángulo de órbita.
 
 var _yaw: float = 0.0
 var _air: float = 0.0           ## 0..1: cuánto se aleja por estar en el aire.
@@ -113,6 +114,8 @@ func _process(delta: float) -> void:
 
 
 func _update_orbit(delta: float) -> void:
+	if hold_orbit:
+		return
 	if input_enabled:
 		var ox := Input.get_action_strength(InputConfig.CAM_RIGHT) - Input.get_action_strength(InputConfig.CAM_LEFT)
 		var oy := Input.get_action_strength(InputConfig.CAM_DOWN) - Input.get_action_strength(InputConfig.CAM_UP)

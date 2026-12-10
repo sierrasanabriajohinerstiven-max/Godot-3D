@@ -4,7 +4,7 @@ extends RefCounted
 ## granja (rotor de chapa) y molino de piedra con aspas. Cada una es un Node3D con una malla de
 ## varias superficies (una por material) y, en los molinos, la parte que gira.
 
-enum { PLANKS, METAL, LOGS, PLASTER, STONE, GLASS, TRIM, TILES }
+enum { PLANKS, METAL, LOGS, PLASTER, STONE, GLASS, TRIM, TILES, STRAW }
 
 static var _mats: Dictionary = {}
 
@@ -67,6 +67,26 @@ class Kit:
 		var top := y + rise
 		quad(roof, Vector3(-hw, y - over * rise / (w * 0.5), hd), Vector3(0, top, hd), Vector3(0, top, -hd), Vector3(-hw, y - over * rise / (w * 0.5), -hd))
 		quad(roof, Vector3(0, top, hd), Vector3(hw, y - over * rise / (w * 0.5), hd), Vector3(hw, y - over * rise / (w * 0.5), -hd), Vector3(0, top, -hd))
+		# Grosor: cara de abajo (se ve el alero desde el suelo) y cantos.
+		var ey := y - over * rise / (w * 0.5)
+		var t := 0.14
+		var under := Buildings3D.mat(Buildings3D.PLANKS, Color(0.42, 0.34, 0.26))
+		quad(under, Vector3(-hw, ey - t, -hd), Vector3(0, top - t, -hd), Vector3(0, top - t, hd), Vector3(-hw, ey - t, hd))
+		quad(under, Vector3(0, top - t, -hd), Vector3(hw, ey - t, -hd), Vector3(hw, ey - t, hd), Vector3(0, top - t, hd))
+		for sx: float in [-1.0, 1.0]:
+			if sx > 0:
+				quad(under, Vector3(hw, ey - t, hd), Vector3(hw, ey - t, -hd), Vector3(hw, ey, -hd), Vector3(hw, ey, hd))
+			else:
+				quad(under, Vector3(-hw, ey - t, -hd), Vector3(-hw, ey - t, hd), Vector3(-hw, ey, hd), Vector3(-hw, ey, -hd))
+		for sz: float in [-1.0, 1.0]:
+			var z := hd * sz
+			var pts := [Vector3(-hw, ey - t, z), Vector3(0, top - t, z), Vector3(hw, ey - t, z), Vector3(hw, ey, z), Vector3(0, top, z), Vector3(-hw, ey, z)]
+			if sz > 0:
+				quad(under, pts[0], pts[1], pts[4], pts[5])
+				quad(under, pts[1], pts[2], pts[3], pts[4])
+			else:
+				quad(under, pts[5], pts[4], pts[1], pts[0])
+				quad(under, pts[4], pts[3], pts[2], pts[1])
 		# Hastiales (triángulos de pared).
 		tri(wall, Vector3(-w * 0.5, y, d * 0.5), Vector3(w * 0.5, y, d * 0.5), Vector3(0, top, d * 0.5))
 		tri(wall, Vector3(w * 0.5, y, -d * 0.5), Vector3(-w * 0.5, y, -d * 0.5), Vector3(0, top, -d * 0.5))
@@ -309,3 +329,76 @@ static func _fan(m: ShaderMaterial, count: int, r0: float, r1: float, w: float) 
 			var a1 := TAU * (i + 1) / 24.0
 			_beam(k, m, Vector3(cos(a0), sin(a0), 0.05) * r, Vector3(cos(a1), sin(a1), 0.05) * r, 0.04)
 	return k.build()
+
+
+## Paca redonda de heno (rollo) tumbada, con la espiral de paja en las caras.
+static func hay_bale() -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = 0.75
+	cyl.bottom_radius = 0.75
+	cyl.height = 1.2
+	cyl.radial_segments = 20
+	mi.mesh = cyl
+	mi.material_override = mat(STRAW, Color(0.78, 0.66, 0.38))
+	mi.rotation.z = PI * 0.5
+	mi.position.y = 0.72
+	return mi
+
+
+## Detalles de granja alrededor de un establo: corral de madera, rollos de heno y bebedero.
+static func farm_props(rng: RandomNumberGenerator) -> Node3D:
+	var n := Node3D.new()
+	var k := Kit.new()
+	var wood := mat(PLANKS, Color(0.5, 0.44, 0.36))
+	# Corral: rectángulo de 16 × 12 m con postes cada 2 m y dos tablas.
+	var w := 16.0
+	var d := 12.0
+	var corners := [Vector3(-w * 0.5, 0, -d * 0.5), Vector3(w * 0.5, 0, -d * 0.5), Vector3(w * 0.5, 0, d * 0.5), Vector3(-w * 0.5, 0, d * 0.5)]
+	for s in 4:
+		var a: Vector3 = corners[s]
+		var b: Vector3 = corners[(s + 1) % 4]
+		var count := int(a.distance_to(b) / 2.0)
+		for i in count + 1:
+			var p := a.lerp(b, float(i) / count)
+			if s == 0 and i == count / 2:
+				continue   # hueco de la puerta
+			k.box(wood, p + Vector3(0, 0.6, 0), Vector3(0.12, 1.5, 0.12), rng.randf_range(-0.1, 0.1))
+		for h: float in [0.55, 1.05]:
+			_beam(k, wood, a + Vector3(0, h, 0), b + Vector3(0, h, 0), 0.08)
+	# Bebedero de chapa.
+	k.box(mat(METAL, Color(0.6, 0.62, 0.6)), Vector3(3.0, 0.35, 3.0), Vector3(2.4, 0.6, 0.7))
+	k.box(mat(GLASS, Color.BLACK), Vector3(3.0, 0.62, 3.0), Vector3(2.3, 0.02, 0.6))
+	n.add_child(k.build())
+	for i in rng.randi_range(3, 6):
+		var b := hay_bale()
+		b.position += Vector3(-w * 0.5 - 2.5 - (i % 3) * 1.4, 0, -3.0 + (i / 3) * 1.6) + Vector3(rng.randf_range(-0.2, 0.2), 0, 0)
+		b.rotation.y = rng.randf_range(-0.2, 0.2)
+		n.add_child(b)
+	return n
+
+
+## Pila de leña cortada junto a una cabaña.
+static func woodpile(rng: RandomNumberGenerator) -> Node3D:
+	var n := Node3D.new()
+	var log_mesh := CylinderMesh.new()
+	log_mesh.top_radius = 0.09
+	log_mesh.bottom_radius = 0.09
+	log_mesh.height = 0.5
+	log_mesh.radial_segments = 7
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = log_mesh
+	var xfs: Array[Transform3D] = []
+	for row in 5:
+		for i in 12 - row:
+			var p := Vector3((i - (12 - row) * 0.5) * 0.19 + row * 0.095, 0.09 + row * 0.16, rng.randf_range(-0.04, 0.04))
+			xfs.append(Transform3D(Basis(Vector3.RIGHT, PI * 0.5).rotated(Vector3.UP, rng.randf_range(-0.05, 0.05)), p))
+	mm.instance_count = xfs.size()
+	for i in xfs.size():
+		mm.set_instance_transform(i, xfs[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = mat(LOGS, Color(0.55, 0.42, 0.28))
+	n.add_child(mmi)
+	return n

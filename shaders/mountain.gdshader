@@ -16,10 +16,11 @@ void vertex() {
 
 void fragment() {
 	float n1 = texture(detail, wpos.xz * 0.004).r;
-	float n2 = texture(detail, wpos.xz * 0.03 + vec2(0.4, 0.1)).r;
+	float n2 = texture(detail, wpos.xz * 0.012 + vec2(0.4, 0.1)).r;
 	float n3 = texture(detail, vec2(wpos.x + wpos.z, wpos.y * 3.0) * 0.02).r;
 	float slope = 1.0 - clamp(wnorm.y, 0.0, 1.0);
-	vec3 forest = mix(vec3(0.07, 0.13, 0.07), vec3(0.13, 0.19, 0.09), n2);
+	// Bosque: manchas grandes de coníferas oscuras y frondosas más claras, sin grano fino.
+	vec3 forest = mix(vec3(0.07, 0.12, 0.07), vec3(0.14, 0.2, 0.1), smoothstep(0.3, 0.7, n1 * 0.6 + n2 * 0.4));
 	vec3 meadow = vec3(0.24, 0.3, 0.13);
 	vec3 rock = mix(vec3(0.3, 0.28, 0.27), vec3(0.47, 0.44, 0.4), n3);
 	rock *= 0.85 + 0.3 * n2;
@@ -39,6 +40,6 @@ void fragment() {
 	float e = 0.6;
 	float hx = texture(detail, (wpos.xz + vec2(e, 0.0)) * 0.03).r - n2;
 	float hz = texture(detail, (wpos.xz + vec2(0.0, e)) * 0.03).r - n2;
-	vec3 bump = (VIEW_MATRIX * vec4(-hx * 2.2, 0.0, -hz * 2.2, 0.0)).xyz;
+	vec3 bump = (VIEW_MATRIX * vec4(-hx * 0.7, 0.0, -hz * 0.7, 0.0)).xyz;
 	NORMAL = normalize(NORMAL + bump * (1.0 - snow_k * 0.6));
 }

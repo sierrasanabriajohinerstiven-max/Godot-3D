@@ -1,7 +1,7 @@
 shader_type spatial;
 // Materiales de construcciones rurales, procedurales en espacio del objeto (metros):
 // 0 tablas verticales, 1 chapa ondulada, 2 troncos, 3 revoque, 4 piedra, 5 vidrio,
-// 6 madera pintada (marcos), 7 tejas.
+// 6 madera pintada (marcos), 7 tejas, 8 paja.
 
 uniform int kind = 0;
 uniform vec3 tint : source_color = vec3(0.6, 0.5, 0.4);
@@ -66,6 +66,15 @@ void fragment() {
 	} else if (kind == 6) {
 		col *= 0.85 + 0.15 * n(vec2(u, v) * 2.0);
 		rough = 0.6;
+	} else if (kind == 8) {
+		// Paja: fibras finas y la espiral del rollo en las caras.
+		float r = length(lp.xz);
+		float face = step(0.55, abs(ln.y));
+		float fib = mix(n(vec2(atan(lp.z, lp.x) * 3.0, lp.y * 6.0)), n(vec2(r * 9.0 + atan(lp.z, lp.x) * 0.3, 0.3)), face);
+		float spiral = face * (0.85 + 0.15 * sin(r * 60.0 + atan(lp.z, lp.x)));
+		col *= (0.65 + 0.55 * fib) * mix(1.0, spiral, face);
+		rough = 0.95;
+		bump = vec2(fib - 0.5) * 0.8;
 	} else {
 		float rowh = 0.22;
 		float row = floor(v / rowh + u * 0.0);

@@ -24,7 +24,7 @@ void fragment() {
 	vec3 base = COLOR.rgb;
 	float far_field = COLOR.a;
 	// Prado cercano.
-	vec3 lush = base * vec3(0.78, 0.92, 0.74);
+	vec3 lush = base * vec3(0.84, 0.88, 0.7);
 	vec3 dry = base * vec3(1.18, 1.08, 0.78);
 	vec3 col = mix(lush, dry, smoothstep(0.45, 0.75, big));
 	col *= 0.92 + 0.1 * fine + 0.1 * (mid - 0.5);

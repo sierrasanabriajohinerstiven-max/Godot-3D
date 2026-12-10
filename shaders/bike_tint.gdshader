@@ -63,4 +63,15 @@ void fragment() {
 	BACKLIGHT = vec3(0.04) * suit;
 	CLEARCOAT = k * 0.6 * (1.0 - mud_k) * (1.0 - suit);
 	CLEARCOAT_ROUGHNESS = 0.15;
+	// Tela del traje: algo menos saturada, pliegues suaves y trama fina. Plástico: rayas y
+	// desgaste (más rugoso a parches). Goma: grano.
+	ALBEDO = mix(ALBEDO, vec3(dot(ALBEDO, vec3(0.333))), 0.12 * suit);
+	float folds = texture(splat, lpos.xy * 6.0 + lpos.zz * 3.0).r;
+	float weave = sin(UV.x * 5200.0) * sin(UV.y * 5200.0);
+	float wear = texture(splat, lpos.xz * 14.0 + lpos.yy * 9.0).r;
+	ROUGHNESS = clamp(ROUGHNESS + (wear - 0.5) * 0.18 * k * (1.0 - suit), 0.05, 1.0);
+	vec2 nm = vec2(folds - 0.5, texture(splat, lpos.zy * 6.0).r - 0.5) * 0.35 * suit + vec2(weave) * 0.05 * suit + vec2(wear - 0.5) * 0.12 * rubber;
+	NORMAL_MAP = vec3(0.5 + nm * 0.5, 1.0);
+	AO = mix(1.0, 0.75 + 0.25 * folds, suit);
+	AO_LIGHT_AFFECT = 0.2;
 }

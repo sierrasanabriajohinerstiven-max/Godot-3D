@@ -93,27 +93,34 @@ static func needle_texture() -> Texture2D:
 
 static func grass_texture() -> Texture2D:
 	return _tex("grass", func() -> Image:
-		var img := Image.create(256, 256, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0.25, 0.35, 0.12, 0.0))
+		# Mata de pasto: muchas briznas finas que nacen juntas y se abren en abanico, raíz
+		# oscura (sombra dentro de la mata) y algunas puntas secas o espigadas.
+		var n := 512
+		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.22, 0.3, 0.1, 0.0))
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 2
-		for b in 60:
-			var x0 := 128.0 + rng.randf_range(-1.0, 1.0) * rng.randf() * 100.0
-			var h := rng.randf_range(60.0, 250.0) * rng.randf_range(0.6, 1.0)
-			var lean := rng.randf_range(-70.0, 70.0)
-			var w := rng.randf_range(2.0, 3.5)
-			var col := Color(0.3, 0.42, 0.14).lerp(Color(0.5, 0.52, 0.24), rng.randf() * 0.7)
+		for b in 190:
+			var x0 := n * 0.5 + rng.randfn(0.0, 1.0) * n * 0.1
+			var tall := rng.randf()
+			var h := lerpf(n * 0.25, n * 0.98, pow(tall, 0.7)) * (1.0 - absf(x0 - n * 0.5) / n)
+			var lean := (x0 - n * 0.5) * rng.randf_range(1.0, 3.2) + rng.randf_range(-40.0, 40.0)
+			var w := rng.randf_range(2.5, 5.0)
+			var green := Color(0.2, 0.33, 0.09).lerp(Color(0.38, 0.47, 0.16), rng.randf())
+			var dry := rng.randf() < 0.22
+			var tip := Color(0.62, 0.56, 0.3) if dry else green.lightened(0.25)
 			for i in int(h):
 				var t := i / h
 				var x := x0 + lean * t * t
-				var ww := w * (1.0 - t)
-				for dx in range(int(-ww - 1), int(ww + 1)):
+				var ww := w * (1.0 - t * 0.92)
+				var k := green.lerp(tip, smoothstep(0.45, 1.0, t)) * lerpf(0.42, 1.08, sqrt(t))
+				k.a = 1.0
+				var py := n - 1 - i
+				for dx in range(int(-ww), int(ww) + 1):
 					var px := int(x) + dx
-					var py := 255 - i
-					if px >= 0 and px < 256 and py >= 0:
-						var k := col * (0.78 + 0.32 * t)
-						k.a = 1.0
-						img.set_pixel(px, py, k)
+					if px >= 0 and px < n and py >= 0:
+						var edge := 1.0 - absf(dx) / maxf(ww, 1.0) * 0.25   # nervio central más claro
+						img.set_pixel(px, py, Color(k.r * edge, k.g * edge, k.b * edge, 1.0))
 		return img)
 
 
@@ -276,15 +283,23 @@ static func bush_mesh() -> ArrayMesh:
 	rng.seed = 17
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var cc := Vector3(0, 0.3, 0)
-	var cr := Vector3(1.0, 0.75, 1.0)
-	for i in 16:
-		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.0, 1), rng.randf_range(-1, 1)).normalized()
-		var c := cc + dir * cr * rng.randf_range(0.4, 0.9)
+	# Arbusto: varios lóbulos irregulares (no una bola), racimos pequeños e inclinados, más
+	# densos por fuera; el interior y la base quedan en sombra.
+	var cc := Vector3(0, 0.45, 0)
+	var cr := Vector3(1.1, 0.8, 1.1)
+	var lobes: Array[Vector3] = []
+	for l in 4:
+		lobes.append(Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(0.25, 0.7), rng.randf_range(-0.55, 0.55)))
+	for i in 46:
+		var lobe: Vector3 = lobes[i % lobes.size()]
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 1), rng.randf_range(-1, 1)).normalized()
+		var c := lobe + dir * rng.randf_range(0.25, 0.6)
+		var sz := rng.randf_range(0.28, 0.48)
 		var yaw := rng.randf() * TAU
-		var right := Vector3(cos(yaw), 0, sin(yaw)) * 0.6
-		_card(st, c, right, Vector3.UP * 0.6, cc, cr)
-		_card(st, c, Vector3.UP.cross(right).normalized() * 0.6, Vector3.UP * 0.6, cc, cr)
+		var right := Vector3(cos(yaw), rng.randf_range(-0.3, 0.3), sin(yaw)).normalized() * sz
+		var up := (Vector3.UP + dir * 0.5).normalized() * sz
+		_card(st, c, right, up, cc, cr, rng.randf_range(0.9, 1.08))
+		_card(st, c, up.cross(right).normalized() * sz, up, cc, cr, rng.randf_range(0.9, 1.08))
 	var mesh := st.commit()
 	mesh.surface_set_material(0, foliage_material(leaf_texture()))
 	_cache["bush"] = mesh
@@ -297,10 +312,11 @@ static func grass_mesh() -> ArrayMesh:
 		return _cache["grass_m"]
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in 3:
-		var a := PI * k / 3.0
-		var r := Vector3(cos(a), 0, sin(a)) * 0.3
-		var v := [-r, r, r * 1.3 + Vector3.UP * 0.42, -r * 1.3 + Vector3.UP * 0.42]
+	for k in 4:
+		var a := PI * k / 4.0 + 0.3
+		var r := Vector3(cos(a), 0, sin(a)) * 0.26
+		var bend := Vector3(-sin(a), 0, cos(a)) * 0.06 * (1.0 if k % 2 == 0 else -1.0)
+		var v := [-r, r, r * 1.6 + bend + Vector3.UP * 0.5, -r * 1.6 + bend + Vector3.UP * 0.5]
 		var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
 		for q in [0, 1, 2, 0, 2, 3]:
 			st.set_normal(Vector3.UP)     # se ilumina como el suelo: sin cortes visibles
@@ -310,6 +326,7 @@ static func grass_mesh() -> ArrayMesh:
 	var m := foliage_material(grass_texture(), 0.3).duplicate() as ShaderMaterial
 	m.set_shader_parameter("wind_strength", 0.12)
 	m.set_shader_parameter("fade_dist", 55.0)
+	m.set_shader_parameter("mip_boost", 0.12)   # sin esto, de lejos las matas se vuelven cuadros
 	mesh.surface_set_material(0, m)
 	_cache["grass_m"] = mesh
 	return mesh

@@ -40,7 +40,7 @@ func build(visual: bool) -> void:
 	_build_track(visual)
 	_build_ground(visual)
 	_build_walls()
-	_build_mud(visual)
+	_build_mud()
 
 
 # --- Trazado ------------------------------------------------------------------
@@ -101,6 +101,10 @@ func _sample_centerline() -> void:
 		for k in range(-6, 7):
 			acc += sm[(i + k + flat.size()) % flat.size()]
 		_banks[i] = acc / 13.0
+	# En las curvas peraltadas la pista sube: el borde interior queda a la altura de siempre y
+	# el exterior forma la berma (si no, el borde interior se hundía bajo el prado).
+	for i in flat.size():
+		points[i].y += absf(sin(_banks[i])) * HALF_W
 	curve.bake_interval = 1.0
 	for p in points:
 		curve.add_point(p)
@@ -226,11 +230,8 @@ func _build_track(visual: bool) -> void:
 	body.add_child(cs)
 	add_child(body)
 	if visual:
-		st.index()
-		st.generate_normals()
-		st.generate_tangents()
 		var mi := MeshInstance3D.new()
-		mi.mesh = st.commit()
+		mi.mesh = _visual_track_mesh(rights)
 		var sm := ShaderMaterial.new()
 		sm.shader = load("res://shaders/dirt_track.gdshader")
 		sm.set_shader_parameter("grain", noise_tex(0.08, 3, 256))
@@ -246,6 +247,7 @@ func _build_track(visual: bool) -> void:
 			pd.append(Vector4(length * f.x, f.y, f.z, f.w))
 		sm.set_shader_parameter("puddles", pd)
 		sm.set_shader_parameter("puddle_count", pd.size())
+		sm.set_shader_parameter("mud_range", Vector2(mud_from, mud_to))
 		mi.material_override = sm
 		body.add_child(mi)
 
@@ -407,8 +409,8 @@ func _hits_track(pos: Vector3, near_i: int) -> bool:
 	return false
 
 
-## Zona de lodo: menos agarre mientras la moto está dentro, y superficie brillante y mojada.
-func _build_mud(visual: bool) -> void:
+## Zona de lodo y charcos: menos agarre mientras la moto está dentro.
+func _build_mud() -> void:
 	var mid_d := (mud_from + mud_to) * 0.5
 	var xf := transform_at(mid_d)
 	var area := Area3D.new()
@@ -442,38 +444,7 @@ func _build_mud(visual: bool) -> void:
 		pa.body_exited.connect(func(b: Node3D) -> void:
 			if b is Bike3D:
 				(b as Bike3D).surface_grip = 1.0)
-	if not visual:
-		return
-	var m := ShaderMaterial.new()
-	m.shader = load("res://shaders/mud.gdshader")
-	m.set_shader_parameter("noise", noise_tex(0.05, 41, 256))
-	m.set_shader_parameter("half_w", HALF_W + 0.3)
-	m.set_shader_parameter("len", mud_to - mud_from + 8.0)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Un poco más larga y ancha que la zona de agarre: el borde irregular se funde con la tierra.
-	var start := mud_from - 4.0
-	var cols := 8
-	var dd := start
-	while dd < mud_to + 4.0:
-		for k in cols:
-			var la := lerpf(-HALF_W - 0.3, HALF_W + 0.3, float(k) / cols)
-			var lb := lerpf(-HALF_W - 0.3, HALF_W + 0.3, float(k + 1) / cols)
-			var a := transform_at(dd, la).origin + Vector3(0, 0.05, 0)
-			var b := transform_at(dd, lb).origin + Vector3(0, 0.05, 0)
-			var c := transform_at(dd + STEP, lb).origin + Vector3(0, 0.05, 0)
-			var d := transform_at(dd + STEP, la).origin + Vector3(0, 0.05, 0)
-			var uv := {a: Vector2(la, dd - start), b: Vector2(lb, dd - start), c: Vector2(lb, dd + STEP - start), d: Vector2(la, dd + STEP - start)}
-			for v in [a, c, b, a, d, c]:
-				st.set_normal(Vector3.UP)
-				st.set_uv(uv[v])
-				st.add_vertex(v)
-		dd += STEP
-	var mi := MeshInstance3D.new()
-	mi.mesh = st.commit()
-	mi.material_override = m
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	# El aspecto del lodo lo dibuja el shader de la pista (sigue el peralte, sin bordes).
 
 
 ## Textura de ruido repetible (0..1) para los shaders de tierra y prado.
@@ -519,3 +490,79 @@ func _surface_height(k: int, g: Vector3) -> float:
 	var edge := p.y - sin(bank) * signf(lat) * HALF_W
 	var out := maxf(edge, 0.0) * 1.4 + 0.6
 	return lerpf(edge, -0.05, clampf((absf(lat) - HALF_W) / out, 0.0, 1.0))
+
+
+## Malla visual fina de la pista: roderas en la trazada, cordones de tierra suelta junto a
+## los bordes, berma más alta por fuera de las curvas y baches pequeños. La colisión usa la
+## malla gruesa (lisa); la diferencia es de pocos centímetros.
+func _visual_track_mesh(rights: Array[Vector3]) -> ArrayMesh:
+	var n := points.size()
+	var bumps := FastNoiseLite.new()
+	bumps.seed = 23
+	bumps.frequency = 0.25
+	var cols := 28
+	var dirt := Color(0.43, 0.32, 0.21)
+	var side := Color(0.38, 0.28, 0.19)
+	var mud := Color(0.24, 0.16, 0.09)
+	var rows: Array = []
+	var colors: Array = []
+	for i in n:
+		var p := points[i]
+		var right := rights[i]
+		var bank := _banks[i]
+		var d := i * STEP
+		var wet := 1.0 if d >= mud_from and d <= mud_to else 1.0 - clampf(minf(absf(d - mud_from), absf(d - mud_to)) / 10.0, 0.0, 1.0)
+		var row: Array = []
+		var crow: Array = []
+		for c in cols + 1:
+			var lat := lerpf(-HALF_W, HALF_W, float(c) / cols)
+			row.append(p + right * lat + Vector3(0, -sin(bank) * lat + _relief(d, lat, bank, wet, bumps), 0))
+			var col := dirt.darkened(0.06 * smoothstep(3.5, 1.0, absf(lat))).lerp(side, smoothstep(HALF_W - 1.5, HALF_W, absf(lat)))
+			crow.append(col.lerp(mud, wet * 0.8))
+		var le: Vector3 = row[0]
+		var re: Vector3 = row[cols]
+		row.push_front(le - right * (maxf(le.y, 0.0) * 1.4 + 0.6) + Vector3(0, -le.y - 0.05, 0))
+		row.push_back(re + right * (maxf(re.y, 0.0) * 1.4 + 0.6) + Vector3(0, -re.y - 0.05, 0))
+		crow.push_front(side.lerp(mud, wet * 0.8))
+		crow.push_back(side.lerp(mud, wet * 0.8))
+		rows.append(row)
+		colors.append(crow)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in n:
+		var i1 := (i + 1) % n
+		var r0: Array = rows[i]
+		var r1: Array = rows[i1]
+		var d0 := i * STEP
+		var d1 := d0 + STEP
+		for j in r0.size() - 1:
+			var vs: Array = [r0[j], r1[j], r1[j + 1], r0[j + 1]]
+			var cs: Array = [colors[i][j], colors[i1][j], colors[i1][j + 1], colors[i][j + 1]]
+			var ds := [d0, d1, d1, d0]
+			var ps := [points[i], points[i1], points[i1], points[i]]
+			var rs := [rights[i], rights[i1], rights[i1], rights[i]]
+			for q in [0, 2, 3, 0, 1, 2]:
+				st.set_color(cs[q])
+				var v: Vector3 = vs[q]
+				st.set_uv(Vector2((v - (ps[q] as Vector3)).dot(rs[q]), ds[q]))
+				st.add_vertex(v)
+	st.index()
+	st.generate_normals()
+	st.generate_tangents()
+	return st.commit()
+
+
+## Relieve (m) sobre la superficie lisa de la pista en (distancia, lateral).
+func _relief(d: float, lat: float, bank: float, wet: float, bumps: FastNoiseLite) -> float:
+	var a := absf(lat)
+	var wob := sin(d * 0.07) * 0.6 + sin(d * 0.023 + 1.0) * 0.9
+	var rut := 0.0
+	for c: float in [2.0, 4.6]:
+		var x := absf(lat + wob) - c
+		rut -= exp(-x * x / 0.12) * (0.05 + 0.08 * wet)
+	# Cordón de tierra suelta junto al borde; más alto por fuera de la curva (berma).
+	var outer := 1.0 if signf(lat) == -signf(bank) else 0.0
+	var b := (a - (HALF_W - 0.9)) / 0.55
+	var berm := exp(-b * b) * (0.12 + 0.28 * outer * absf(bank) / BANK_MAX)
+	var bump := bumps.get_noise_2d(d, lat * 0.8) * 0.045 * (1.0 - smoothstep(HALF_W - 2.0, HALF_W, a))
+	return rut + berm + bump

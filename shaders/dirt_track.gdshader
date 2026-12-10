@@ -12,6 +12,7 @@ uniform float half_w = 7.0;
 // Charcos: (distancia del centro, desplazamiento lateral, medio largo, medio ancho) en metros.
 uniform vec4 puddles[8];
 uniform int puddle_count = 0;
+uniform vec2 mud_range = vec2(-100.0, -100.0);   // metros de la vuelta con lodo
 
 varying float cam_dist;
 
@@ -54,8 +55,16 @@ void fragment() {
 		sdf = min(sdf, (length(q) - 1.0) * min(p.z, p.w));
 	}
 	sdf += (big - 0.5) * 2.2 + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.25;
+	// Lodo: tramo empapado de borde irregular, con charcos entre roderas y brillo húmedo.
+	float jag = (big - 0.5) * 7.0 + (mid - 0.5) * 2.0;
+	float mud_k = smoothstep(mud_range.x - 2.0, mud_range.x + 2.0, uv.y + jag) * (1.0 - smoothstep(mud_range.y - 2.0, mud_range.y + 2.0, uv.y - jag)) * on_track;
+	float ruts = smoothstep(0.45, 0.0, abs(abs(x) - 2.0)) + smoothstep(0.4, 0.0, abs(abs(x) - 4.6)) * 0.7;
+	sdf = min(sdf, mix(9.0, (0.6 - ruts) * 1.2 - (mid - 0.5) * 1.6, mud_k));
 	float water = smoothstep(0.06, -0.06, sdf);
 	float wet = smoothstep(0.9, 0.0, sdf);
+	vec3 mud_col = vec3(0.2, 0.14, 0.09) * (0.8 + 0.35 * fine) * (0.9 + 0.2 * mid);
+	col = mix(col, mud_col, mud_k);
+	wet = max(wet, mud_k * 0.8);
 	col = mix(col, col * vec3(0.55, 0.52, 0.5), wet * 0.85);             // tierra empapada
 	vec3 murk = vec3(0.13, 0.1, 0.07) * (0.85 + 0.3 * mid);
 	col = mix(col, murk, water);

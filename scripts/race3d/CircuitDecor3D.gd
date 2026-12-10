@@ -23,7 +23,6 @@ func build(p_circuit: Circuit3D) -> void:
 	_rocks()
 
 	_fence()
-	_flags()
 	_tower(circuit.transform_at(circuit.length * 0.12, -(Circuit3D.HALF_W + 14.0)))
 	_start_gate()
 
@@ -89,8 +88,8 @@ func _environment() -> void:
 	env.tonemap_exposure = 0.78
 	env.tonemap_white = 6.0
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.08
-	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 0.96   # verdes naturales, no de dibujo animado
+	env.adjustment_contrast = 1.06
 	var high := not low_quality()
 	env.ssao_enabled = high
 	env.ssr_enabled = high   # los charcos reflejan motos, árboles y cielo
@@ -113,11 +112,19 @@ func _environment() -> void:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.64, 0.74, 0.86)
 	env.fog_sun_scatter = 0.25
-	env.fog_density = 0.0009
+	env.fog_density = 0.0012
 	env.fog_aerial_perspective = 0.35
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
+	if high:
+		# Lente: un leve desenfoque muy lejos (montañas), como una cámara real.
+		var cam := CameraAttributesPractical.new()
+		cam.dof_blur_far_enabled = true
+		cam.dof_blur_far_distance = 260.0
+		cam.dof_blur_far_transition = 220.0
+		cam.dof_blur_amount = 0.04
+		we.camera_attributes = cam
 	add_child(we)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-34.0, -35.0, 0.0)
@@ -304,27 +311,22 @@ func _rocks() -> void:
 ## Cerca de madera sobre las vallas invisibles: postes y dos tablas.
 func _fence() -> void:
 	# Cerca de madera curtida a la intemperie: postes cuadrados aserrados (algunos torcidos),
-	# dos tablas clavadas por el lado de la pista con algo de comba, alguna tabla rota o caída
-	# y, de vez en cuando, una lona publicitaria tensada entre postes.
+	# dos tablas clavadas por el lado de la pista con algo de comba y alguna
+	# tabla rota o caída.
 	var post := BoxMesh.new()
 	post.size = Vector3(0.13, 1.3, 0.13)
 	var rail := BoxMesh.new()
 	rail.size = Vector3(0.035, 0.15, 1.0)
-	var banner := BoxMesh.new()
-	banner.size = Vector3(0.03, 0.62, 1.0)
 	var posts: Array[Transform3D] = []
 	var post_c: Array[Color] = []
 	var rails: Array[Transform3D] = []
 	var rail_c: Array[Color] = []
-	var banners: Array[Transform3D] = []
-	var banner_c: Array[Color] = []
 	var pts := circuit.points
 	var seg := 3
 	var wood := Color(0.5, 0.42, 0.33)
 	var grey := Color(0.48, 0.46, 0.42)
 	for s in [-1.0, 1.0]:
 		var prev := Vector3.INF
-		var run := 0
 		for i in range(0, pts.size(), seg):
 			var a := pts[i]
 			var b := pts[(i + seg) % pts.size()]
@@ -340,7 +342,6 @@ func _fence() -> void:
 			posts.append(Transform3D(tilt * Basis(Vector3.UP, atan2(fwd.x, fwd.z) + randf_range(-0.08, 0.08)).scaled(Vector3(1, ph, 1)), p + Vector3(0, 0.6 * ph, 0)))
 			post_c.append(wood.lerp(grey, randf()).darkened(randf() * 0.3))
 			if prev != Vector3.INF and prev.distance_to(p) < 7.0:
-				run += 1
 				var d: Vector3 = p - prev
 				var face: Vector3 = -right * s * 0.085   # tablas clavadas del lado de la pista
 				for h in [0.48, 1.0]:
@@ -355,20 +356,10 @@ func _fence() -> void:
 						c += Vector3(0, -0.27, 0)
 					rails.append(Transform3D(_rail_basis(dd).scaled(Vector3(1, randf_range(0.85, 1.1), 1.04)), c))
 					rail_c.append(wood.lerp(grey, randf_range(0.2, 0.9)).darkened(randf() * 0.25))
-				if run % 16 < 2:
-					var bb := _rail_basis(d)
-					banners.append(Transform3D(bb.scaled(Vector3(1, 1, 0.94)), (prev + p) * 0.5 + Vector3(0, 0.74, 0) - right * s * 0.12))
-					banner_c.append(Color(0.36, 0.16, 0.62) if run % 16 == 0 else Color(0.86, 0.86, 0.84))
-			else:
-				run = 0
 			prev = p
 	var wm := _wood_mat()
 	_mm(post, posts, post_c, wm, true, 140.0)
 	_mm(rail, rails, rail_c, wm, true, 140.0)
-	var bm := StandardMaterial3D.new()
-	bm.vertex_color_use_as_albedo = true
-	bm.roughness = 0.85   # lona de vinilo mate
-	_mm(banner, banners, banner_c, bm, false, 140.0)
 
 
 ## Franjas de bosque denso a lo lejos (entre el campo y las montañas): sin sombras, muy baratas.
@@ -408,37 +399,6 @@ static func _rail_basis(d: Vector3) -> Basis:
 	var x := Vector3.UP.cross(z).normalized()
 	var y := z.cross(x)
 	return Basis(x, y, z * d.length())
-
-
-func _flags() -> void:
-	var pole := CylinderMesh.new()
-	pole.top_radius = 0.03
-	pole.bottom_radius = 0.045
-	pole.height = 4.0
-	pole.radial_segments = 6
-	var poles: Array[Transform3D] = []
-	var flags: Array[Transform3D] = []
-	var fc: Array[Color] = []
-	var palette := [Color(0.95, 0.25, 0.2), Color(1.0, 0.8, 0.15), Color(0.2, 0.55, 0.95), Color(0.6, 0.25, 0.85), Color(0.25, 0.8, 0.4), Color.WHITE]
-	var d := 10.0
-	var i := 0
-	while d < circuit.length:
-		var xf := circuit.transform_at(d)
-		for s in [-1.0, 1.0]:
-			var lat := Circuit3D.HALF_W + 1.3 + maxf(xf.origin.y, 0.0) * 1.4
-			var p: Vector3 = xf.origin + xf.basis.x * lat * s
-			p.y = circuit.ground_y(p.x, p.z)
-			poles.append(Transform3D(Basis.IDENTITY, p + Vector3(0, 2.0, 0)))
-			flags.append(Transform3D(xf.basis, p + Vector3(0, 3.6, 0)))
-			fc.append(palette[i % palette.size()])
-			i += 1
-		d += _rng.randf_range(22.0, 36.0)
-	var pm := StandardMaterial3D.new()
-	pm.albedo_color = Color(0.9, 0.9, 0.92)
-	pm.metallic = 0.5
-	pm.roughness = 0.4
-	_mm(pole, poles, [], pm)
-	_mm(World3DView._flag_mesh(), flags, fc, World3DView._flag_material(), false)
 
 
 static func _box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
@@ -569,19 +529,28 @@ func _buildings() -> void:
 		_place(Buildings3D.farmhouse(_rng), c, yaw, 9.0)
 		_place(Buildings3D.barn(_rng), c + basis * Vector3(16.0, 0, -6.0), yaw + PI * 0.5, 13.0)
 		_place(Buildings3D.farm_windmill(_rng), c + basis * Vector3(-10.0, 0, -9.0), yaw, 4.0)
+		_place(Buildings3D.farm_props(_rng), c + basis * Vector3(18.0, 0, 14.0), yaw, 10.0)
 	for i in (3 if low_quality() else 7):
 		var c := _spot(40.0, 140.0)
 		if c != Vector3.INF:
-			_place(Buildings3D.cabin(_rng), c, _rng.randf() * TAU, 6.0)
+			var cy := _rng.randf() * TAU
+			if not _place(Buildings3D.cabin(_rng), c, cy, 6.0):
+				continue
+			var wp := Buildings3D.woodpile(_rng)
+			wp.position = c + Basis(Vector3.UP, cy) * Vector3(4.2, 0, 1.0)
+			wp.position.y = circuit.ground_y(wp.position.x, wp.position.z)
+			wp.rotation.y = cy + PI * 0.5
+			add_child(wp)
 	for i in 2:
 		var c := _spot(70.0, 160.0)
 		if c != Vector3.INF:
 			_place(Buildings3D.stone_windmill(_rng), c, atan2(-c.x, -(c.z + 40.0)), 6.0)
 
 
-func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> void:
+func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> bool:
 	if pos == Vector3.INF or _blocked(pos.x, pos.z) or circuit.near_track(pos.x, pos.z) < radius + 14.0:
-		return
+		n.free()
+		return false
 	# Asienta la construcción en el punto más bajo de su planta (el zócalo cubre la pendiente).
 	var y := pos.y
 	for a in 8:
@@ -595,6 +564,7 @@ func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> void:
 	if rotor:
 		rotor.set_meta("spin", n.get_meta("spin", 1.0))
 		_rotors.append(rotor)
+	return true
 
 
 func _process(delta: float) -> void:

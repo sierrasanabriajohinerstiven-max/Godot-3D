@@ -45,6 +45,10 @@ func _ready() -> void:
 	if circuit == null:
 		setup(visual)
 	for a in args:
+		if a.begins_with("--cam-yaw=") and camera:   # solo desarrollo: cámara lateral para capturas
+			camera.orbit_yaw = deg_to_rad(float(a.substr(10)))
+			camera.hold_orbit = true
+	for a in args:
 		if a.begins_with("--start-at="):   # solo desarrollo: empezar en un punto del circuito
 			var xf := circuit.transform_at(float(a.substr(11)))
 			xf.origin.y += 0.6

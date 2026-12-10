@@ -8,6 +8,7 @@ uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic;
 uniform float translucency = 0.35;
 uniform float wind_strength = 0.05;
 uniform float fade_dist = 0.0;
+uniform float mip_boost = 0.45;
 
 varying float dist;
 
@@ -24,7 +25,7 @@ void fragment() {
 	// Las mipmaps promedian el alfa y el follaje lejano "se deshoja": se compensa con la derivada.
 	vec2 px = UV * vec2(textureSize(tex, 0));
 	float mip = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
-	c.a = clamp(c.a * (1.0 + mip * 0.45), 0.0, 1.0);
+	c.a = clamp(c.a * (1.0 + mip * mip_boost), 0.0, 1.0);
 	vec3 tint = COLOR.rgb * 2.0;     // color de instancia: 0.5 = sin cambio
 	ALBEDO = c.rgb * tint;
 	float a = c.a;
