@@ -416,7 +416,7 @@ func _far_forest() -> void:
 			leafy.append(Transform3D(Basis(Vector3.UP, randf() * TAU).scaled(Vector3.ONE * r / 2.4), Vector3(x, y, z)))
 			lc.append(col.lightened(0.08))
 	_mm(Foliage3D.pine_mesh(4), pines, pc, null, false)
-	_mm(Foliage3D.broadleaf_mesh(2), leafy, lc, null, false)
+	_mm(Foliage3D.broadleaf_mesh(2, false), leafy, lc, null, false)
 
 ## Base para una tabla (caja de 1 m en Z) que va de un poste al siguiente.
 static func _rail_basis(d: Vector3) -> Basis:

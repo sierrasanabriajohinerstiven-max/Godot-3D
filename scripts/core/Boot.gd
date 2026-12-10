@@ -32,5 +32,7 @@ func _ready() -> void:
 			if a.begins_with("--bike="):
 				req.vehicle_id = StringName(a.substr(7))
 		GameManager.start_offline_race(req)
+	elif MotoApp.standalone():
+		SceneManager.goto_scene(MotoApp.MENU)
 	else:
 		SceneManager.goto_scene("res://scenes/main/MainMenu.tscn")

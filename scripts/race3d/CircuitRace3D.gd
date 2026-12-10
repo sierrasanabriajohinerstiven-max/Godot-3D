@@ -84,12 +84,12 @@ func setup(p_visual: bool) -> void:
 			pilot.name = "Pilot"
 			b.add_child(pilot)
 		if visual:
-			colors.append(Color(0.56, 0.24, 1.0) if is_player else RIVALS[i - 1][2])
+			colors.append(MotoApp.player_color() if is_player else RIVALS[i - 1][2])
 			var vis := Bike3DVisual.new()
 			add_child(vis)
 			var data := GameData.vehicle(&"rookie").duplicate()
 			if is_player:
-				data.color_primary = Color(0.56, 0.24, 1.0)
+				data.color_primary = MotoApp.player_color()
 				data.color_rider = Color(0.18, 0.1, 0.3)
 			else:
 				data = data.duplicate()
@@ -220,7 +220,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_R:
 				player.respawn()
 			KEY_ESCAPE:
-				SceneManager.goto_scene(RaceScene.MAIN_MENU)
+				SceneManager.goto_scene(MotoApp.menu_scene())
 
 
 func _perf_dump() -> void:

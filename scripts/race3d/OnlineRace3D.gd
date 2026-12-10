@@ -224,7 +224,7 @@ func _on_connection_lost() -> void:
 func _exit() -> void:
 	if not visual:
 		return
-	SceneManager.goto_scene(RaceScene.MAIN_MENU)
+	SceneManager.goto_scene(MotoApp.menu_scene())
 
 
 func _unhandled_input(e: InputEvent) -> void:
