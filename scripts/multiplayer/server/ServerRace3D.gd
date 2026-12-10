@@ -168,7 +168,9 @@ func _violation(r: Racer, reason: String, now_ms: int) -> Dictionary:
 ## Procesa un reporte de estado del cliente. Devuelve { ok, reason }.
 func submit_state(slot: int, bytes: PackedByteArray, now_ms: int, _rtt_ms: int = 0) -> Dictionary:
 	var r := racer(slot)
-	if r == null or not r.is_active() or phase == Phase.DONE:
+	# Quien ya cruzó la meta sigue enviando su moto (frenando tras la línea) para que los demás
+	# no la vean congelada; solo deja de contar para vueltas y puestos.
+	if r == null or not (r.is_active() or r.finished) or phase == Phase.DONE:
 		return {"ok": false, "reason": "inactive"}
 	var s := NetSnapshot3D.decode_client(bytes)
 	if s.is_empty():
@@ -198,7 +200,8 @@ func submit_state(slot: int, bytes: PackedByteArray, now_ms: int, _rtt_ms: int =
 	r.state = s
 	r.last_t = t
 	r.flags = (int(s.flags) & (NetSnapshot3D.FLAG_CRASHED | NetSnapshot3D.FLAG_AIRBORNE)) | (NetSnapshot3D.FLAG_FINISHED if r.finished else 0)
-	_advance(r, off, t)
+	if not r.finished:
+		_advance(r, off, t)
 	return {"ok": true, "reason": ""}
 
 

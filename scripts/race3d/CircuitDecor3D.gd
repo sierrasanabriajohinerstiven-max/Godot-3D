@@ -6,6 +6,8 @@ extends Node3D
 
 var circuit: Circuit3D
 var _rng := RandomNumberGenerator.new()
+var _keep_out: Array[Vector3] = []   ## (x, z, radio) de las construcciones: ahí no hay árboles.
+var _rotors: Array[Node3D] = []
 
 
 func build(p_circuit: Circuit3D) -> void:
@@ -13,6 +15,7 @@ func build(p_circuit: Circuit3D) -> void:
 	_rng.seed = 21
 	_environment()
 	_mountains()
+	_buildings()
 	_trees()
 	_far_forest()
 	if not low_quality():
@@ -90,6 +93,10 @@ func _environment() -> void:
 	env.adjustment_contrast = 1.1
 	var high := not low_quality()
 	env.ssao_enabled = high
+	env.ssr_enabled = high   # los charcos reflejan motos, árboles y cielo
+	env.ssr_max_steps = 48
+	env.ssr_fade_in = 0.1
+	env.ssr_fade_out = 2.0
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.6
 	env.ssao_power = 1.6
@@ -128,11 +135,20 @@ func _environment() -> void:
 
 ## Anillo de montañas suaves con bosque, roca y nieve en las cumbres.
 func _mountains() -> void:
+	# Relieve natural: macizos amplios (fbm) con crestas erosionadas (ridged) solo arriba,
+	# colinas boscosas delante y deformación de dominio para que no parezcan dientes.
 	var noise := FastNoiseLite.new()
 	noise.seed = 3
 	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
-	noise.fractal_octaves = 4
-	noise.frequency = 0.006
+	noise.fractal_octaves = 5
+	noise.frequency = 0.007
+	var mass := FastNoiseLite.new()
+	mass.seed = 8
+	mass.fractal_octaves = 5
+	mass.frequency = 0.0032
+	var warp := FastNoiseLite.new()
+	warp.seed = 21
+	warp.frequency = 0.004
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var na := 160 if low_quality() else 480
@@ -152,9 +168,15 @@ func _mountains() -> void:
 			var rad := lerpf(250.0, 520.0, t)
 			var x := cos(ang) * rad
 			var z := sin(ang) * rad - 40.0
-			var env := pow(sin(t * PI), 0.8)
-			var n := noise.get_noise_2d(x, z) * 0.5 + 0.5
-			var h := env * (20.0 + 130.0 * n * n * (0.6 + 0.4 * t))
+			var wx := x + warp.get_noise_2d(x, z) * 60.0
+			var wz := z + warp.get_noise_2d(z + 300.0, x) * 60.0
+			var base := clampf(mass.get_noise_2d(wx, wz) * 0.7 + 0.5, 0.0, 1.0)
+			var ridge := noise.get_noise_2d(wx, wz) * 0.5 + 0.5
+			var env := smoothstep(0.0, 0.12, t) * (1.0 - smoothstep(0.88, 1.0, t))
+			var k := smoothstep(0.12, 0.6, t)
+			var hills := 8.0 + 26.0 * base
+			var massif := 30.0 + 150.0 * pow(base, 1.4) * (0.55 + 0.45 * ridge * ridge)
+			var h := env * lerpf(hills, massif, k)
 			pr.append(Vector3(x, h - 2.0, z))
 			var rel := h / 150.0
 			var c := forest.lerp(rock, clampf(rel * 2.2 - 0.3, 0.0, 1.0))
@@ -185,7 +207,7 @@ func _spot(min_d: float, max_d: float) -> Vector3:
 		var x := _rng.randf_range(-240.0, 240.0)
 		var z := _rng.randf_range(-250.0, 190.0)
 		var d := circuit.near_track(x, z)
-		if d >= min_d and d <= max_d:
+		if d >= min_d and d <= max_d and not _blocked(x, z):
 			return Vector3(x, circuit.ground_y(x, z), z)
 	return Vector3.INF
 
@@ -240,6 +262,21 @@ func _grass() -> void:
 				fc.append(Color(0.5, 0.5, 0.5))
 		_mm(mesh, xfs, cols, null, false, 60.0)
 		_mm(Foliage3D.flower_mesh(), fl, fc, null, false, 45.0)
+		# Campo abierto: matas más grandes y espaciadas hasta 70 m de la pista, visibles de lejos,
+		# para que el prado tenga volumen también en la distancia (no solo color).
+		var far: Array[Transform3D] = []
+		var far_c: Array[Color] = []
+		for k in 900:
+			var xf := circuit.transform_at(d + _rng.randf() * chunk)
+			var side := -1.0 if _rng.randf() < 0.5 else 1.0
+			var p := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + 14.0 + _rng.randf() * 56.0)
+			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 12.0 or _blocked(p.x, p.z):
+				continue
+			p.y = circuit.ground_y(p.x, p.z) - 0.03
+			var s := _rng.randf_range(1.3, 2.4)
+			far.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.9, 1.5), s)), p))
+			far_c.append(Color(0.6, 0.6, 0.5).lerp(Color(0.74, 0.66, 0.42), _rng.randf()))
+		_mm(mesh, far, far_c, null, false, 170.0)
 		d += chunk
 
 
@@ -266,15 +303,13 @@ func _rocks() -> void:
 
 ## Cerca de madera sobre las vallas invisibles: postes y dos tablas.
 func _fence() -> void:
-	# Cercado de madera de rancho: postes redondos algo irregulares, tres travesaños y, cada
-	# cierto trecho, una lona publicitaria en morado y blanco.
-	var post := CylinderMesh.new()
-	post.top_radius = 0.07
-	post.bottom_radius = 0.085
-	post.height = 1.35
-	post.radial_segments = 8
+	# Cerca de madera curtida a la intemperie: postes cuadrados aserrados (algunos torcidos),
+	# dos tablas clavadas por el lado de la pista con algo de comba, alguna tabla rota o caída
+	# y, de vez en cuando, una lona publicitaria tensada entre postes.
+	var post := BoxMesh.new()
+	post.size = Vector3(0.13, 1.3, 0.13)
 	var rail := BoxMesh.new()
-	rail.size = Vector3(0.05, 0.11, 1.0)
+	rail.size = Vector3(0.035, 0.15, 1.0)
 	var banner := BoxMesh.new()
 	banner.size = Vector3(0.03, 0.62, 1.0)
 	var posts: Array[Transform3D] = []
@@ -285,7 +320,8 @@ func _fence() -> void:
 	var banner_c: Array[Color] = []
 	var pts := circuit.points
 	var seg := 3
-	var wood := Color(0.6, 0.42, 0.26)
+	var wood := Color(0.5, 0.42, 0.33)
+	var grey := Color(0.48, 0.46, 0.42)
 	for s in [-1.0, 1.0]:
 		var prev := Vector3.INF
 		var run := 0
@@ -300,28 +336,38 @@ func _fence() -> void:
 				prev = Vector3.INF
 				continue
 			var tilt := Basis(Vector3(randf() - 0.5, 0, randf() - 0.5).normalized(), randf() * 0.05)
-			posts.append(Transform3D(tilt * Basis(Vector3.UP, randf() * TAU), p + Vector3(0, 0.62, 0)))
-			post_c.append(wood.darkened(randf() * 0.25))
+			var ph := randf_range(0.92, 1.08)
+			posts.append(Transform3D(tilt * Basis(Vector3.UP, atan2(fwd.x, fwd.z) + randf_range(-0.08, 0.08)).scaled(Vector3(1, ph, 1)), p + Vector3(0, 0.6 * ph, 0)))
+			post_c.append(wood.lerp(grey, randf()).darkened(randf() * 0.3))
 			if prev != Vector3.INF and prev.distance_to(p) < 7.0:
 				run += 1
 				var d: Vector3 = p - prev
-				for h in [0.35, 0.72, 1.08]:
-					var sag := randf_range(-0.03, 0.03)
-					rails.append(Transform3D(_rail_basis(d + Vector3(0, sag, 0)), (prev + p) * 0.5 + Vector3(0, h, 0)))
-					rail_c.append(wood.lightened(0.05).darkened(randf() * 0.22))
-				if run % 9 < 3:
+				var face: Vector3 = -right * s * 0.085   # tablas clavadas del lado de la pista
+				for h in [0.48, 1.0]:
+					var r := randf()
+					if r < 0.03:
+						continue   # tabla que falta
+					var dd: Vector3 = d + Vector3(0, randf_range(-0.04, 0.04), 0)
+					var c: Vector3 = (prev + p) * 0.5 + Vector3(0, h, 0) + face
+					if r < 0.06 and h > 0.9:
+						# Tabla desclavada por un extremo, colgando.
+						dd = d + Vector3(0, -0.55, 0)
+						c += Vector3(0, -0.27, 0)
+					rails.append(Transform3D(_rail_basis(dd).scaled(Vector3(1, randf_range(0.85, 1.1), 1.04)), c))
+					rail_c.append(wood.lerp(grey, randf_range(0.2, 0.9)).darkened(randf() * 0.25))
+				if run % 16 < 2:
 					var bb := _rail_basis(d)
-					banners.append(Transform3D(bb, (prev + p) * 0.5 + Vector3(0, 0.72, 0) - right * s * 0.06))
-					banner_c.append(Color(0.5, 0.2, 0.95) if run % 9 != 1 else Color(0.97, 0.97, 0.97))
+					banners.append(Transform3D(bb.scaled(Vector3(1, 1, 0.94)), (prev + p) * 0.5 + Vector3(0, 0.74, 0) - right * s * 0.12))
+					banner_c.append(Color(0.36, 0.16, 0.62) if run % 16 == 0 else Color(0.86, 0.86, 0.84))
 			else:
 				run = 0
 			prev = p
-	var wm := World3DView._detail_mat(Vector3(1.5, 0.15, 1.5), 0.06, 0.65, 4.0)
+	var wm := _wood_mat()
 	_mm(post, posts, post_c, wm, true, 140.0)
 	_mm(rail, rails, rail_c, wm, true, 140.0)
 	var bm := StandardMaterial3D.new()
 	bm.vertex_color_use_as_albedo = true
-	bm.roughness = 0.7
+	bm.roughness = 0.85   # lona de vinilo mate
 	_mm(banner, banners, banner_c, bm, false, 140.0)
 
 
@@ -483,3 +529,74 @@ static func _rock_mat() -> StandardMaterial3D:
 	m.uv1_scale = Vector3(0.6, 0.6, 0.6)
 	m.roughness = 0.92
 	return m
+
+
+## Madera curtida: veta estirada a lo largo de la pieza, grietas y relieve; mate.
+static func _wood_mat() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	var grain := Circuit3D.noise_tex(0.05, 61, 256)
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.55, 0.55, 0.55))
+	ramp.set_color(1, Color.WHITE)
+	grain.color_ramp = ramp
+	m.albedo_texture = grain
+	m.uv1_triplanar = true
+	m.uv1_scale = Vector3(6.0, 0.35, 6.0)
+	m.normal_enabled = true
+	m.normal_texture = Circuit3D.normal_tex(0.05, 61, 256, 4.0)
+	m.normal_scale = 0.8
+	m.roughness = 0.93
+	return m
+
+
+func _blocked(x: float, z: float) -> bool:
+	for k in _keep_out:
+		if Vector2(x - k.x, z - k.y).length() < k.z:
+			return true
+	return false
+
+
+## Granjas (casa, establo con silo y molino), cabañas sueltas y molinos de piedra en lomas.
+func _buildings() -> void:
+	var farms := 2 if low_quality() else 4
+	for f in farms:
+		var c := _spot(45.0, 120.0)
+		if c == Vector3.INF:
+			continue
+		var yaw := atan2(-c.x, -(c.z + 40.0)) + _rng.randf_range(-0.4, 0.4)   # mirando al circuito
+		var basis := Basis(Vector3.UP, yaw)
+		_place(Buildings3D.farmhouse(_rng), c, yaw, 9.0)
+		_place(Buildings3D.barn(_rng), c + basis * Vector3(16.0, 0, -6.0), yaw + PI * 0.5, 13.0)
+		_place(Buildings3D.farm_windmill(_rng), c + basis * Vector3(-10.0, 0, -9.0), yaw, 4.0)
+	for i in (3 if low_quality() else 7):
+		var c := _spot(40.0, 140.0)
+		if c != Vector3.INF:
+			_place(Buildings3D.cabin(_rng), c, _rng.randf() * TAU, 6.0)
+	for i in 2:
+		var c := _spot(70.0, 160.0)
+		if c != Vector3.INF:
+			_place(Buildings3D.stone_windmill(_rng), c, atan2(-c.x, -(c.z + 40.0)), 6.0)
+
+
+func _place(n: Node3D, pos: Vector3, yaw: float, radius: float) -> void:
+	if pos == Vector3.INF or _blocked(pos.x, pos.z) or circuit.near_track(pos.x, pos.z) < radius + 14.0:
+		return
+	# Asienta la construcción en el punto más bajo de su planta (el zócalo cubre la pendiente).
+	var y := pos.y
+	for a in 8:
+		var o := Vector3(cos(a * TAU / 8.0), 0, sin(a * TAU / 8.0)) * radius * 0.6
+		y = minf(y, circuit.ground_y(pos.x + o.x, pos.z + o.z))
+	n.position = Vector3(pos.x, y, pos.z)
+	n.rotation.y = yaw
+	add_child(n)
+	_keep_out.append(Vector3(pos.x, pos.z, radius + 3.0))
+	var rotor := n.get_node_or_null("Rotor") as Node3D
+	if rotor:
+		rotor.set_meta("spin", n.get_meta("spin", 1.0))
+		_rotors.append(rotor)
+
+
+func _process(delta: float) -> void:
+	for r in _rotors:
+		r.rotate_object_local(Vector3.BACK, float(r.get_meta("spin")) * delta)

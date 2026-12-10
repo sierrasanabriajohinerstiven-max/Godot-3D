@@ -5,15 +5,23 @@ extends Node3D
 ## lodo y peraltes en las curvas. La pista y sus taludes tienen colisión de malla; el suelo
 ## alrededor es plano y unas vallas invisibles mantienen la moto dentro.
 
-const HALF_W := 7.0          ## m: medio ancho de la pista.
+const HALF_W := 8.5          ## m: medio ancho de la pista.
 const STEP := 1.0            ## m entre secciones.
 const BANK_MAX := 0.12       ## rad de peralte máximo.
+## Charcos en la pista: (fracción de la vuelta, desplazamiento lateral, medio largo, medio ancho).
+const PUDDLES := [
+	Vector4(0.2, -3.0, 3.6, 1.8), Vector4(0.27, 3.5, 2.4, 1.4), Vector4(0.45, 0.5, 4.5, 2.5),
+	Vector4(0.6, -4.0, 2.8, 1.4), Vector4(0.75, 1.5, 5.0, 3.0), Vector4(0.82, 3.0, 3.0, 1.8),
+	Vector4(0.9, -1.5, 2.0, 1.2), Vector4(0.95, 4.0, 2.6, 1.5),
+]
 
 ## Trazado (x, z) en metros, en el sentido de la carrera.
 const CONTROL := [
-	Vector2(0, 0), Vector2(60, 0), Vector2(100, -10), Vector2(120, -40), Vector2(105, -75),
-	Vector2(70, -85), Vector2(40, -70), Vector2(20, -95), Vector2(-20, -110), Vector2(-60, -95),
-	Vector2(-80, -60), Vector2(-92, -20), Vector2(-70, 25), Vector2(-30, 30),
+	Vector2(0, 0), Vector2(90, 0), Vector2(140, 10), Vector2(170, -15), Vector2(175, -55),
+	Vector2(150, -85), Vector2(110, -80), Vector2(85, -55), Vector2(55, -70), Vector2(50, -110),
+	Vector2(75, -140), Vector2(60, -175), Vector2(10, -185), Vector2(-40, -165), Vector2(-60, -130),
+	Vector2(-100, -125), Vector2(-140, -100), Vector2(-160, -55), Vector2(-150, -10), Vector2(-110, 20),
+	Vector2(-60, 25), Vector2(-25, 15),
 ]
 
 var points: PackedVector3Array = PackedVector3Array()   ## Centro de la pista cada STEP m.
@@ -233,6 +241,11 @@ func _build_track(visual: bool) -> void:
 		var cells := normal_tex(0.12, 13, 512, 1.0, true)
 		cells.as_normal_map = false
 		sm.set_shader_parameter("stones", cells)
+		var pd: Array[Vector4] = []
+		for f in PUDDLES:
+			pd.append(Vector4(length * f.x, f.y, f.z, f.w))
+		sm.set_shader_parameter("puddles", pd)
+		sm.set_shader_parameter("puddle_count", pd.size())
 		mi.material_override = sm
 		body.add_child(mi)
 
@@ -275,7 +288,7 @@ func _build_ground(visual: bool) -> void:
 				var idx := ii * nz + jj
 				if dd < near[idx]:
 					near[idx] = dd
-					near_y[idx] = p.y
+					near_y[idx] = _surface_height(k, Vector3(x0 + ii * cell, 0, z0 + jj * cell))
 	var noise := FastNoiseLite.new()
 	noise.seed = 11
 	noise.frequency = 0.012
@@ -298,8 +311,8 @@ func _build_ground(visual: bool) -> void:
 			var d: float = near[i * nz + j]
 			var k := smoothstep(20.0, 60.0, d)
 			var y := -0.02 + k * (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0
-			if d < HALF_W + 6.0:
-				y = minf(y, near_y[i * nz + j] - 0.25 - HALF_W * sin(BANK_MAX) * (1.0 - smoothstep(HALF_W + 1.0, HALF_W + 6.0, d)))   # bajo el borde peraltado
+			if d < HALF_W + 9.0:
+				y = minf(y, near_y[i * nz + j] - 0.06)   # bajo la pista; pegado al talud
 			vr.append(Vector3(x, y, z))
 			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
 			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
@@ -357,7 +370,7 @@ func _build_walls() -> void:
 	body.name = "Walls"
 	var pm := PhysicsMaterial.new()
 	pm.friction = 0.0
-	pm.bounce = 0.05
+	pm.bounce = 0.0
 	body.physics_material_override = pm
 	add_child(body)
 	# Tramos cortos y solapados que siguen la curva: el lado interior queda casi liso.
@@ -413,6 +426,22 @@ func _build_mud(visual: bool) -> void:
 	area.body_exited.connect(func(b: Node3D) -> void:
 		if b is Bike3D:
 			(b as Bike3D).surface_grip = 1.0)
+	# Charcos: algo menos de agarre y salpicaduras al cruzarlos.
+	for f: Vector4 in PUDDLES:
+		var pa := Area3D.new()
+		var pcs := CollisionShape3D.new()
+		var pbs := BoxShape3D.new()
+		pbs.size = Vector3(f.w * 1.6, 2.0, f.z * 1.6)
+		pcs.shape = pbs
+		pa.add_child(pcs)
+		pa.transform = transform_at(length * f.x, f.y)
+		add_child(pa)
+		pa.body_entered.connect(func(b: Node3D) -> void:
+			if b is Bike3D:
+				(b as Bike3D).surface_grip = 0.85)
+		pa.body_exited.connect(func(b: Node3D) -> void:
+			if b is Bike3D:
+				(b as Bike3D).surface_grip = 1.0)
 	if not visual:
 		return
 	var m := ShaderMaterial.new()
@@ -473,3 +502,20 @@ static func normal_tex(freq: float, seed_v: int, size: int, strength: float, cel
 	t.as_normal_map = true
 	t.bump_strength = strength
 	return t
+
+
+## Altura del terreno bajo la pista (con peralte) o de su talud cerca del punto k del trazado:
+## el terreno visual se pega justo debajo y la pista no parece flotar.
+func _surface_height(k: int, g: Vector3) -> float:
+	var n := points.size()
+	var p := points[k]
+	var q := points[(k + 1) % n]
+	var o := points[(k - 1 + n) % n]
+	var right := Vector3(q.x - o.x, 0, q.z - o.z).normalized().cross(Vector3.UP)
+	var lat := Vector3(g.x - p.x, 0, g.z - p.z).dot(right)
+	var bank := _banks[k]
+	if absf(lat) <= HALF_W + 0.5:
+		return p.y - sin(bank) * lat - 1.2   # oculto bajo la pista: bien abajo (baches)
+	var edge := p.y - sin(bank) * signf(lat) * HALF_W
+	var out := maxf(edge, 0.0) * 1.4 + 0.6
+	return lerpf(edge, -0.05, clampf((absf(lat) - HALF_W) / out, 0.0, 1.0))

@@ -4,6 +4,18 @@ shader_type spatial;
 
 uniform sampler2D tex : source_color, filter_linear_mipmap_anisotropic;
 uniform vec3 team_hsv = vec3(0.75, 0.8, 1.0);
+// Suciedad: tierra seca y salpicaduras de barro, más abajo (ruedas, motor, guardabarros).
+uniform sampler2D splat : filter_linear_mipmap, repeat_enable;
+uniform vec2 dirt_y = vec2(0.0, 0.6);
+uniform float dirt = 0.15;
+// Altura (modelo) del piloto: el traje es tela mate; el casco y la moto, plástico brillante.
+uniform vec2 suit_y = vec2(10.0, 11.0);
+
+varying vec3 lpos;
+
+void vertex() {
+	lpos = VERTEX;
+}
 
 vec3 rgb2hsv(vec3 c) {
 	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -25,6 +37,14 @@ void fragment() {
 	float k = smoothstep(0.1, 0.04, hd) * smoothstep(0.25, 0.45, h.y);
 	vec3 t = hsv2rgb(vec3(team_hsv.x, h.y * team_hsv.y, h.z * team_hsv.z));
 	vec3 col = mix(c, t, k);
+	// Barro: máscara por altura (más abajo, más) con borde de salpicadura irregular.
+	float low = 1.0 - smoothstep(dirt_y.x, dirt_y.y, lpos.y);
+	float sp = texture(splat, lpos.xz * 1.6 + lpos.yy * 0.9).r * 0.7 + texture(splat, lpos.zy * 5.0).r * 0.3;
+	float mud_k = smoothstep(1.0 - dirt * (0.4 + low * 0.9), 1.05 - dirt * (0.4 + low * 0.9), sp + 0.1) * clamp(dirt * 1.5, 0.0, 1.0);
+	float dust_k = low * dirt * 0.45;
+	col = mix(col, col * vec3(0.85, 0.78, 0.68) + vec3(0.06, 0.045, 0.03), dust_k);
+	vec3 mud_c = vec3(0.24, 0.17, 0.11) * (0.8 + 0.4 * sp);
+	col = mix(col, mud_c, mud_k);
 	ALBEDO = col;
 	// Materiales por tipo de píxel: plástico de color brillante, metal (gris claro y poco
 	// saturado: horquilla, escape, radios), goma negra mate (neumáticos y asiento).
@@ -35,6 +55,12 @@ void fragment() {
 	ROUGHNESS = mix(mix(0.32, 0.25, k), 0.85, rubber);
 	ROUGHNESS = mix(ROUGHNESS, 0.3, metal);
 	SPECULAR = mix(0.5, 0.25, rubber);
-	CLEARCOAT = k * 0.6;
+	METALLIC *= 1.0 - mud_k;
+	ROUGHNESS = mix(ROUGHNESS, 0.88, max(mud_k, dust_k));
+	float suit = smoothstep(suit_y.x - 0.04, suit_y.x + 0.04, lpos.y) * (1.0 - smoothstep(suit_y.y - 0.03, suit_y.y + 0.03, lpos.y)) * (1.0 - metal);
+	ROUGHNESS = mix(ROUGHNESS, 0.78 + 0.1 * sp, suit);
+	SPECULAR = mix(SPECULAR, 0.3, suit);
+	BACKLIGHT = vec3(0.04) * suit;
+	CLEARCOAT = k * 0.6 * (1.0 - mud_k) * (1.0 - suit);
 	CLEARCOAT_ROUGHNESS = 0.15;
 }

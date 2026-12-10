@@ -9,6 +9,9 @@ uniform sampler2D stones : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D n_fine : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D n_stones : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float half_w = 7.0;
+// Charcos: (distancia del centro, desplazamiento lateral, medio largo, medio ancho) en metros.
+uniform vec4 puddles[8];
+uniform int puddle_count = 0;
 
 varying float cam_dist;
 
@@ -42,15 +45,35 @@ void fragment() {
 	col *= 1.0 - tracks * 0.12;
 	vec3 stone_col = vec3(0.52, 0.5, 0.47) * (0.8 + 0.4 * texture(grain, uv * 3.0).r);
 	col = mix(col, stone_col, stone * 0.85);
+	// Charcos: agua turbia casi espejo (refleja cielo y entorno), orilla de barro mojado más
+	// oscura y brillante, borde irregular y ondas finas que se mueven.
+	float sdf = 9.0;
+	for (int i = 0; i < puddle_count; i++) {
+		vec4 p = puddles[i];
+		vec2 q = vec2((uv.x - p.y) / p.w, (uv.y - p.x) / p.z);
+		sdf = min(sdf, (length(q) - 1.0) * min(p.z, p.w));
+	}
+	sdf += (big - 0.5) * 2.2 + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.25;
+	float water = smoothstep(0.06, -0.06, sdf);
+	float wet = smoothstep(0.9, 0.0, sdf);
+	col = mix(col, col * vec3(0.55, 0.52, 0.5), wet * 0.85);             // tierra empapada
+	vec3 murk = vec3(0.13, 0.1, 0.07) * (0.85 + 0.3 * mid);
+	col = mix(col, murk, water);
+	stone *= 1.0 - wet;
 	ALBEDO = col;
-	ROUGHNESS = clamp(0.96 - line * 0.22 - stone * 0.25, 0.5, 1.0);
-	SPECULAR = 0.25;
+	ROUGHNESS = mix(mix(clamp(0.96 - line * 0.22 - stone * 0.25, 0.5, 1.0), 0.35, wet), 0.02, water);
+	SPECULAR = mix(0.25, 0.5, wet);
 	// Relieve: grano fino + piedras + surcos, atenuado a lo lejos para evitar parpadeo.
 	vec3 nf = texture(n_fine, uv * 0.9).xyz;
 	vec3 ns = texture(n_stones, uv * 0.55).xyz;
 	vec3 n = normalize(vec3((nf.xy - 0.5) * (1.0 - line * 0.5) + (ns.xy - 0.5) * stone * 1.5, 1.0));
 	float fade = 1.0 - smoothstep(25.0, 90.0, cam_dist);
-	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n * 0.5 + 0.5, fade);
+	vec2 rp = uv * 0.7;
+	vec3 r1 = texture(n_fine, rp + vec2(TIME * 0.03, TIME * 0.02)).xyz;
+	vec3 r2 = texture(n_fine, rp * 1.7 - vec2(TIME * 0.025, -TIME * 0.035)).xyz;
+	vec3 ripple = normalize(vec3((r1.xy + r2.xy - 1.0) * 0.06, 1.0));
+	n = normalize(mix(n, ripple, water));
+	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n * 0.5 + 0.5, max(fade, water));
 	NORMAL_MAP_DEPTH = 1.4;
 	AO = 1.0 - tracks * 0.3;
 	AO_LIGHT_AFFECT = 0.3;

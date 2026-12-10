@@ -1,16 +1,14 @@
 class_name Bike3DVisual
 extends Node3D
-## Dibujo de una Bike3D con el modelo detallado de la vista 3D (chasis tubular, motor, aletas,
-## escape, ruedas con tacos y radios, piloto con casco y equipo). El modelo lo construye
-## World3DView._make_bike; aquí solo se coloca según el estado de la física 3D: ruedas con su
-## suspensión y giro, horquilla con el manillar, basculante y peso del piloto.
+## Dibujo de una Bike3D con el modelo importado moto_34.glb (moto y piloto) recoloreado con el
+## color del equipo. Se coloca según el estado de la física 3D: ruedas que giran, dirección,
+## suspensión, polvo y salpicaduras de barro.
 ## Ejes del modelo: x adelante, y arriba, z derecha. Ejes de Bike3D: −Z adelante, +X derecha.
 
 const MODEL_Y := 0.15   ## m: altura del origen del modelo sobre el origen de la moto.
 
 var bike: Bike3D
-var _model: World3DView   ## Solo se usa como constructor y contenedor del modelo (no es una vista).
-var _parts: Dictionary = {}
+var _model: Node3D   ## Contenedor con los ejes del modelo (x adelante).
 const GLB := "res://assets/models/moto34/Moto_34/moto_34.glb"
 const GLB_WHEELBASE := 1.336   ## m entre ejes en el modelo importado.
 const GLB_WHEEL_Y := 0.47      ## m: el eje de las ruedas está esta distancia bajo el origen.
@@ -18,28 +16,34 @@ var _glb: Node3D
 var _skel: Skeleton3D
 var _bones: Dictionary = {}
 var _axle: Dictionary = {}
+var _wheel_f: Node3D
+var _wheel_r: Node3D
+var _tint: ShaderMaterial
+var _dirt: float = 0.15   ## 0 limpia, 1 llena de barro.
 var _dust: CPUParticles3D
 var _mud: CPUParticles3D
 
 
-func setup(p_bike: Bike3D, data: VehicleData = null, number: int = 7, tag: String = "") -> void:
+func setup(p_bike: Bike3D, data: VehicleData = null, _number: int = 7, tag: String = "") -> void:
 	bike = p_bike
 	if data == null:
 		data = GameData.vehicle(&"rookie")
-	_model = World3DView.new()
-	_model.enabled_3d = false
+	_model = Node3D.new()
 	add_child(_model)
-	_model.set_process(false)
-	_model.set_physics_process(false)
-	_model.set_process_unhandled_input(false)
 	_model.rotation.y = PI * 0.5        # x del modelo → −Z de la moto
 	_model.position.y = MODEL_Y
-	_parts = _model._make_bike(data, number, tag)
-	(_parts.blob as Node3D).visible = false
-	# Moto: modelo importado (moto_34.glb). Del modelo procedural solo queda el piloto.
-	for ch in (_parts.bike as Node3D).get_children():
-		if ch != _parts.rider:
-			ch.free()
+	# Moto, ruedas y piloto vienen del modelo importado (moto_34.glb).
+	if tag != "":
+		var lbl := Label3D.new()
+		lbl.text = tag
+		lbl.font_size = 48
+		lbl.pixel_size = 0.006
+		lbl.outline_size = 12
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.no_depth_test = true
+		lbl.position = Vector3(0, 1.75, 0)
+		lbl.visibility_range_begin = 9.0   # de cerca no tapa la pantalla
+		add_child(lbl)
 	_glb = (load(GLB) as PackedScene).instantiate() as Node3D
 	_model.add_child(_glb)
 	var s := bike.tuning.wheelbase / GLB_WHEELBASE
@@ -55,22 +59,31 @@ func setup(p_bike: Bike3D, data: VehicleData = null, number: int = 7, tag: Strin
 	var col := data.color_primary
 	tint.set_shader_parameter("team_hsv", Vector3(col.h, clampf(col.s * 1.1, 0.0, 1.0), clampf(col.v * 1.15, 0.0, 1.3)))
 	body.material_override = tint
+	var ab := body.get_aabb()
+	tint.set_shader_parameter("dirt_y", Vector2(ab.position.y, ab.position.y + ab.size.y * 0.5))
+	tint.set_shader_parameter("suit_y", Vector2(ab.position.y + ab.size.y * 0.52, ab.position.y + ab.size.y * 0.8))   # torso y brazos
+	tint.set_shader_parameter("splat", Circuit3D.noise_tex(0.12, number_seed(tag), 256))
+	_tint = tint
 	for n in ["Steer", "ForkLower", "WheelF", "Swingarm", "WheelR"]:
 		_bones[n] = _skel.find_bone(n)
 	# Eje de cada rueda/basculante en el espacio local del hueso (el eje es z del modelo).
-	for n in ["WheelF", "WheelR", "Swingarm"]:
+	_wheel_f = _glb.find_child("Rueda_Delantera", true, false)
+	_wheel_r = _glb.find_child("Rueda_Trasera", true, false)
+	for w: MeshInstance3D in [_wheel_f, _wheel_r]:
+		_wheel_materials(w)
+	for n in ["Swingarm"]:
 		_axle[n] = (_skel.get_bone_global_rest(_bones[n]).basis.inverse() * Vector3.BACK).normalized()
-	# Rendimiento: las ~110 piezas del modelo se funden en una malla por grupo rígido.
-	(_parts.rider as Node3D).visible = false   # el modelo importado ya trae su piloto
+	var tracks := TireTracks3D.new()
+	add_child(tracks)
+	tracks.setup(bike)
 	_dust = _make_dust()
 	add_child(_dust)
 	_mud = _make_mud()
 	add_child(_mud)
-   # aquí hay sombras reales
 
 
 func _process(delta: float) -> void:
-	if bike == null or _parts.is_empty():
+	if bike == null or _glb == null:
 		return
 	var t := bike.tuning
 	global_transform = bike.get_global_transform_interpolated()
@@ -81,8 +94,10 @@ func _process(delta: float) -> void:
 	var fl: int = _bones.ForkLower
 	_skel.set_bone_pose_position(fl, _skel.get_bone_rest(fl).origin - Vector3(0, (t.susp_rest - drop_f) / sc, 0))
 	_pose_rot("Swingarm", Quaternion(_axle.Swingarm, -(t.susp_rest - drop_r) / 0.43))
-	_pose_rot("WheelF", Quaternion(_axle.WheelF, -bike.wheel_spin_f))
-	_pose_rot("WheelR", Quaternion(_axle.WheelR, -bike.wheel_spin_r))
+	# Las ruedas giran sobre el eje de su propia malla (z local = eje de la rueda). Girar el
+	# hueso con otro eje volteaba la llanta y se veía de frente como un disco negro.
+	_wheel_f.rotation.z = -bike.wheel_spin_f
+	_wheel_r.rotation.z = -bike.wheel_spin_r
 	# Polvo de la rueda trasera (nube suave que se queda flotando) y, en el barro, salpicaduras
 	# pesadas en "cola de gallo". Más intensos cuanto más rápido; al aterrizar, una nube extra.
 	var v := bike.linear_velocity.length()
@@ -101,6 +116,10 @@ func _process(delta: float) -> void:
 	_mud.direction = back + Vector3.UP * 0.5
 	_mud.initial_velocity_min = 1.0 + v * 0.1
 	_mud.initial_velocity_max = 1.5 + v * 0.18
+	# La moto se ensucia con la carrera: polvo poco a poco, barro y charcos mucho más rápido.
+	if riding:
+		_dirt = minf(_dirt + v * delta * (0.004 if in_mud else 0.0002), 1.0)
+		_tint.set_shader_parameter("dirt", _dirt)
 
 
 func _pose_rot(bone: String, q: Quaternion) -> void:
@@ -108,17 +127,12 @@ func _pose_rot(bone: String, q: Quaternion) -> void:
 	_skel.set_bone_pose_rotation(i, _skel.get_bone_rest(i).basis.get_rotation_quaternion() * q)
 
 
-static func _soft_quad(size: float, unshaded: bool = false) -> QuadMesh:
+static func _soft_quad(size: float, shade: float = 1.0) -> QuadMesh:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(size, size)
-	var m := StandardMaterial3D.new()
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = World3DView._blob_texture()
-	m.roughness = 1.0
-	if unshaded:
-		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED   # el polvo es claro aunque esté a la sombra
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://shaders/particle_soft.gdshader")
+	m.set_shader_parameter("lit", shade)
 	quad.material = m
 	return quad
 
@@ -154,7 +168,7 @@ static func _make_dust() -> CPUParticles3D:
 	p.scale_amount_curve = _grow(0.5, 1.9)
 	p.angle_max = 360.0
 	p.color_ramp = _ramp(Color(0.76, 0.65, 0.5, 0.2), Color(0.84, 0.76, 0.64, 0.0))
-	p.mesh = _soft_quad(0.9, true)
+	p.mesh = _soft_quad(0.9)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p
 
@@ -171,6 +185,33 @@ static func _make_mud() -> CPUParticles3D:
 	p.scale_amount_max = 0.25
 	p.scale_amount_curve = _grow(1.0, 0.6)
 	p.color_ramp = _ramp(Color(0.22, 0.14, 0.08, 1.0), Color(0.25, 0.16, 0.09, 0.6))
-	p.mesh = _soft_quad(0.35)
+	p.mesh = _soft_quad(0.35, 0.75)
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return p
+
+
+static func number_seed(tag: String) -> int:
+	return 5 + tag.hash() % 97
+
+
+## Materiales realistas de las ruedas: llanta y radios de aluminio, buje y disco de acero,
+## neumático de goma mate con polvo.
+static func _wheel_materials(w: MeshInstance3D) -> void:
+	for s in w.mesh.get_surface_count():
+		var src := w.mesh.surface_get_material(s) as StandardMaterial3D
+		if src == null:
+			continue
+		var m := src.duplicate() as StandardMaterial3D
+		match src.resource_name:
+			"Rueda_Goma":
+				m.albedo_color = Color(0.13, 0.12, 0.11)
+				m.metallic = 0.0
+				m.roughness = 0.93
+			"Rueda_Llanta", "Rueda_Radios":
+				m.albedo_color = Color(0.78, 0.79, 0.8)
+				m.metallic = 0.95
+				m.roughness = 0.3
+			_:
+				m.metallic = 0.9
+				m.roughness = 0.38
+		w.set_surface_override_material(s, m)

@@ -48,6 +48,9 @@ var _fall_v: float = 0.0
 var _tilt_timer: float = 0.0
 var _contact_grace: float = 0.0     ## s: tras rozar una valla u otra moto no cuenta como caída.
 var wall_hits: int = 0                ## Para pruebas y estadísticas.
+var _prev_v := Vector3.ZERO
+var contact_p: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]   ## Punto de apoyo de cada rueda (0 delantera).
+var contact_n: Array[Vector3] = [Vector3.UP, Vector3.UP]
 
 
 func _ready() -> void:
@@ -229,6 +232,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 		var load := f_n * cos_a
 		total_load += load
 		ground_n += n
+		contact_p[i] = p
+		contact_n[i] = n
 		if front:
 			grounded_f = true
 			compression_f = clampf(comp / t.susp_travel, 0.0, 1.0)
@@ -359,6 +364,8 @@ func _soft_contacts(st: PhysicsDirectBodyState3D, dt: float) -> void:
 	if state != State.RIDING:
 		return
 	var v := st.linear_velocity
+	var pv := _prev_v
+	_prev_v = v
 	var wall := false
 	var bike := false
 	for i in st.get_contact_count():
@@ -391,6 +398,15 @@ func _soft_contacts(st: PhysicsDirectBodyState3D, dt: float) -> void:
 	_contact_grace = 0.6
 	if not wall:
 		return   # contra otra moto basta con no contar el roce como caída
+	# El choque contra la valla nunca lanza la moto: ni sube más de lo que ya subía, ni gana
+	# velocidad, ni gira de golpe (la corrección de penetración del motor físico la catapultaba).
+	v.y = minf(v.y, maxf(pv.y, 0.0) + 0.2)
+	var hv := Vector2(v.x, v.z)
+	var hp := Vector2(pv.x, pv.z).length()
+	if hv.length() > hp and hp > 0.1:
+		hv = hv.normalized() * hp
+		v = Vector3(hv.x, v.y, hv.y)
+	_prev_v = v
 	var w := st.angular_velocity
 	var fwd := -st.transform.basis.z
 	var right := st.transform.basis.x
@@ -401,7 +417,7 @@ func _soft_contacts(st: PhysicsDirectBodyState3D, dt: float) -> void:
 	if flat_v.length() > 2.0:
 		var yaw_err := Vector3(fwd.x, 0, fwd.z).normalized().cross(flat_v.normalized()).y
 		w.y += yaw_err * 30.0 * dt
-	st.angular_velocity = w
+	st.angular_velocity = w.limit_length(2.5)
 
 
 func _spin_wheel(i: int, v_long: float, dt: float) -> void:
