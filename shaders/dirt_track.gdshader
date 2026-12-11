@@ -1,18 +1,20 @@
 shader_type spatial;
-// Tierra de motocross realista (PBR): base compactada, tierra suelta más clara en los bordes,
-// piedrecitas incrustadas, terrones, huellas de neumático con relieve y la trazada más oscura
-// y algo húmeda. Todo procedural. UV: x = metros desde el centro, y = metros recorridos.
+// Tierra de motocross: un solo mapa de alturas (roderas, terrones, grano y tacos) del que salen
+// a la vez el relieve y el color: lo hundido está húmedo y oscuro, lo alto seco y claro.
+// UV en metros: x = lateral desde el centro, y = recorrido.
 
 uniform sampler2D grain : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D clods : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D stones : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D n_fine : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform sampler2D n_stones : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float half_w = 7.0;
-// Charcos: (distancia del centro, desplazamiento lateral, medio largo, medio ancho) en metros.
 uniform vec4 puddles[8];
 uniform int puddle_count = 0;
-uniform vec2 mud_range = vec2(-100.0, -100.0);   // metros de la vuelta con lodo
+uniform vec2 mud_range = vec2(-100.0, -100.0);
+
+const vec3 DAMP = vec3(0.085, 0.045, 0.023);
+const vec3 EARTH = vec3(0.2, 0.112, 0.058);
+const vec3 DRY = vec3(0.34, 0.208, 0.115);
 
 varying float cam_dist;
 
@@ -20,82 +22,114 @@ void vertex() {
 	cam_dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
 }
 
+vec2 rot(vec2 p, float a) {
+	return vec2(cos(a) * p.x - sin(a) * p.y, sin(a) * p.x + cos(a) * p.y);
+}
+
+// Roderas: surcos a lo largo que serpentean, se juntan y se separan. 0 = fondo, 1 = lomo.
+float ruts(vec2 uv) {
+	float x = uv.x + (texture(clods, vec2(uv.y * 0.006, 0.5)).r - 0.5) * 4.0;
+	x += (texture(clods, uv * 0.09).r - 0.5) * 0.9 + (texture(grain, uv * 0.11).r - 0.5) * 0.3;
+	float a = texture(clods, vec2(x * 0.13, uv.y * 0.011)).r;
+	float b = texture(clods, vec2(x * 0.31 + 0.4, uv.y * 0.027 + 0.3)).r;
+	float r = smoothstep(0.3, 0.62, a) * 0.6 + smoothstep(0.3, 0.6, b) * 0.4;
+	float worn = smoothstep(0.3, 0.6, texture(clods, uv * 0.018 + 0.6).r);
+	return mix(0.62, r, 0.35 + 0.65 * worn);
+}
+
+// Terrones sueltos: celdas deformadas, solo a manchas y lejos de la trazada.
+float lumps(vec2 uv, float loose) {
+	vec2 w = (vec2(texture(grain, uv * 0.3).r, texture(grain, uv.yx * 0.3 + 0.5).r) - 0.5) * 0.12;
+	float c = texture(stones, rot(uv, 0.6) * 0.17 + w).r;
+	float c2 = texture(stones, rot(uv, 1.9) * 0.39 - w).r;
+	float mask = smoothstep(0.42, 0.66, texture(grain, uv * 0.06 + 0.2).r + loose * 0.25);
+	return (smoothstep(0.42, 0.05, c) + 0.5 * smoothstep(0.4, 0.05, c2)) * mask;
+}
+
+float height(vec2 uv, float loose, float detail) {
+	float r = ruts(uv);
+	float g = texture(grain, rot(uv, 0.4) * 0.31).r * 0.6 + texture(grain, rot(uv, 1.3) * 1.1).r * 0.4;
+	float h = r * 0.05 + (g - 0.5) * 0.03;
+	h += lumps(uv, loose) * 0.013 * detail;
+	// Tacos marcados en el fondo de las roderas.
+	float lug = sin(uv.y * 52.0 + abs(fract(uv.x * 3.1) - 0.5) * 9.0);
+	h += lug * 0.0035 * smoothstep(0.45, 0.15, r) * smoothstep(0.4, 0.6, texture(grain, uv * 0.04).r) * detail;
+	h += (texture(grain, rot(uv, 2.1) * 1.9).r - 0.5) * 0.004 * detail;
+	return h;
+}
+
 void fragment() {
 	vec2 uv = UV;
-	float fine = texture(grain, uv * 1.6).r;
-	float mid = texture(grain, uv * 0.22 + vec2(0.37, 0.11)).r;
-	float big = texture(clods, uv * 0.05).r;
 	float lat = abs(uv.x);
+	float detail = 1.0 - smoothstep(18.0, 60.0, cam_dist);
 	float on_track = 1.0 - smoothstep(half_w - 0.6, half_w + 0.3, lat);
-	// Trazada: dos bandas que serpentean; ahí la tierra está pulida, oscura y húmeda.
-	float wob = (texture(clods, vec2(uv.y * 0.004, 0.5)).r - 0.5) * 1.6;
-	float x = uv.x + wob;
-	float line = max(smoothstep(1.3, 0.2, abs(abs(x) - 2.0)), smoothstep(0.9, 0.0, abs(x)) * 0.6) * on_track;
-	// Huellas: surcos finos longitudinales dentro de la trazada.
-	float tr = texture(grain, vec2(x * 3.0, uv.y * 0.02)).r;
-	float tracks = smoothstep(0.55, 0.75, tr) * line;
-	// Tierra suelta acumulada hacia los bordes (empujada por las ruedas).
-	float loose = smoothstep(half_w - 3.0, half_w - 0.5, lat) * smoothstep(0.35, 0.6, mid * 0.6 + fine * 0.4);
-	// Piedras: celdas pequeñas con borde, más visibles fuera de la trazada.
-	float cell = texture(stones, uv * 0.55).r;
-	float stone = smoothstep(0.22, 0.12, cell) * smoothstep(0.55, 0.7, texture(grain, uv * 0.35).r) * (1.0 - line * 0.7);
-	vec3 base = COLOR.rgb;
-	vec3 col = base * (0.86 + 0.22 * fine) * (0.92 + 0.16 * (mid - 0.5) + 0.1 * (big - 0.5));
-	col = mix(col, base * vec3(1.12, 1.1, 1.06), loose * 0.6);              // suelta y seca: más clara
-	col = mix(col, base * vec3(0.72, 0.7, 0.68), line * 0.55);             // trazada compactada/húmeda
-	col *= 1.0 - tracks * 0.12;
-	// Tierra de motocross: humedad en manchas grandes (más oscura), terrones sueltos con borde
-	// en sombra y costra seca más clara, y grietas finas en lo seco.
-	float damp = smoothstep(0.35, 0.75, big * 0.7 + mid * 0.3);
-	col *= mix(1.08, 0.82, damp);
-	float cl = texture(stones, uv * 1.3 + vec2(0.31, 0.77)).r;
-	float clod = smoothstep(0.3, 0.12, cl) * smoothstep(0.4, 0.65, texture(grain, uv * 0.5 + 0.2).r) * (0.4 + 0.6 * loose + 0.4 * (1.0 - line));
-	float clod_edge = smoothstep(0.34, 0.26, cl) - smoothstep(0.26, 0.16, cl);
-	col = mix(col, base * vec3(1.18, 1.12, 1.04) * (0.9 + 0.2 * fine), clod * 0.7);
-	col *= 1.0 - clod_edge * 0.35 * smoothstep(0.4, 0.65, texture(grain, uv * 0.5 + 0.2).r);
-	float crack = smoothstep(0.03, 0.0, abs(texture(stones, uv * 0.8).r - 0.42)) * (1.0 - damp) * (1.0 - line) * 0.6;
-	col *= 1.0 - crack * 0.45;
-	vec3 stone_col = vec3(0.52, 0.5, 0.47) * (0.8 + 0.4 * texture(grain, uv * 3.0).r);
-	col = mix(col, stone_col, stone * 0.85);
-	// Charcos: agua turbia casi espejo (refleja cielo y entorno), orilla de barro mojado más
-	// oscura y brillante, borde irregular y ondas finas que se mueven.
+	float loose = smoothstep(half_w - 3.2, half_w - 0.6, lat);
+
+	float h = height(uv, loose, detail);
+	float e = max(0.02, 0.8 * max(fwidth(uv.x), fwidth(uv.y)));
+	float hu = (height(uv + vec2(e, 0.0), loose, detail) - h) / e;
+	float hv = (height(uv + vec2(0.0, e), loose, detail) - h) / e;
+
+	float r = ruts(uv);
+	float g = texture(grain, rot(uv, 0.4) * 0.31).r;
+	float fine = texture(grain, uv * 2.3).r * 0.55 + texture(grain, rot(uv, 0.9) * 0.83).r * 0.45;
+	float big = texture(clods, rot(uv, 0.8) * 0.035).r;
+	float mid = texture(grain, uv * 0.07 + vec2(0.37, 0.11)).r;
+	float lump = lumps(uv, loose);
+
+	// Humedad: fondo de las roderas, centro de la trazada y manchas regadas.
+	float dry = r * 0.26 + g * 0.42 + (big - 0.5) * 0.9 + loose * 0.3 + 0.2;
+	dry -= smoothstep(4.0, 1.0, lat) * 0.16;
+	vec3 col = mix(DAMP, EARTH, smoothstep(0.08, 0.52, dry));
+	col = mix(col, DRY, smoothstep(0.5, 1.05, dry));
+	col = mix(col, col * vec3(1.12, 0.93, 0.8), smoothstep(0.5, 0.75, mid) * 0.5);
+	col *= 0.8 + 0.4 * fine;
+	col = mix(col, mix(col, DRY, 0.45) * (0.85 + 0.35 * fine), clamp(lump, 0.0, 1.0) * 0.6);
+	float ao = smoothstep(-0.02, 0.05, h);
+	col *= mix(0.72, 1.0, ao);
+
+	// Piedras pequeñas y escasas.
+	float cell = texture(stones, rot(uv, 2.4) * 0.23).r;
+	float stone = smoothstep(0.1, 0.06, cell) * smoothstep(0.62, 0.7, texture(grain, uv * 0.19 + 0.4).r) * (1.0 - smoothstep(0.3, 0.0, r) * 0.6);
+	col = mix(col, vec3(0.24, 0.205, 0.165) * (0.7 + 0.6 * fine), stone * 0.8);
+
+	// Charcos y tramo de lodo.
 	float sdf = 9.0;
 	for (int i = 0; i < puddle_count; i++) {
 		vec4 p = puddles[i];
 		vec2 q = vec2((uv.x - p.y) / p.w, (uv.y - p.x) / p.z);
 		sdf = min(sdf, (length(q) - 1.0) * min(p.z, p.w));
 	}
-	sdf += (big - 0.5) * 2.2 + (mid - 0.5) * 0.9 + (fine - 0.5) * 0.25;
-	// Lodo: tramo empapado de borde irregular, con charcos entre roderas y brillo húmedo.
+	sdf += (big - 0.5) * 2.2 + (mid - 0.5) * 0.9 + (g - 0.5) * 0.4;
 	float jag = (big - 0.5) * 7.0 + (mid - 0.5) * 2.0;
 	float mud_k = smoothstep(mud_range.x - 2.0, mud_range.x + 2.0, uv.y + jag) * (1.0 - smoothstep(mud_range.y - 2.0, mud_range.y + 2.0, uv.y - jag)) * on_track;
-	float ruts = smoothstep(0.45, 0.0, abs(abs(x) - 2.0)) + smoothstep(0.4, 0.0, abs(abs(x) - 4.6)) * 0.7;
-	sdf = min(sdf, mix(9.0, (0.6 - ruts) * 1.2 - (mid - 0.5) * 1.6, mud_k));
+	sdf = min(sdf, mix(9.0, (r - 0.22) * 2.2 + (mid - 0.5) * 0.8, mud_k));
 	float water = smoothstep(0.06, -0.06, sdf);
-	float wet = smoothstep(0.9, 0.0, sdf);
-	vec3 mud_col = vec3(0.2, 0.14, 0.09) * (0.8 + 0.35 * fine) * (0.9 + 0.2 * mid);
-	col = mix(col, mud_col, mud_k);
-	wet = max(wet, mud_k * 0.8);
-	col = mix(col, col * vec3(0.55, 0.52, 0.5), wet * 0.85);             // tierra empapada
-	vec3 murk = vec3(0.13, 0.1, 0.07) * (0.85 + 0.3 * mid);
-	col = mix(col, murk, water);
-	stone *= 1.0 - wet;
+	float wet = max(smoothstep(1.1, 0.0, sdf), mud_k * 0.75);
+	col = mix(col, DAMP * (0.75 + 0.5 * fine) * (0.8 + 0.5 * r), mud_k * 0.85);
+	col = mix(col, col * 0.5, wet * 0.8);
+	col = mix(col, vec3(0.06, 0.04, 0.025), water);
+
 	ALBEDO = col;
-	ROUGHNESS = mix(mix(clamp(0.96 - line * 0.22 - stone * 0.25, 0.5, 1.0), 0.35, wet), 0.02, water);
-	SPECULAR = mix(0.25, 0.5, wet);
-	// Relieve: grano fino + piedras + surcos, atenuado a lo lejos para evitar parpadeo.
-	vec3 nf = texture(n_fine, uv * 0.9).xyz;
-	vec3 ns = texture(n_stones, uv * 0.55).xyz;
-	vec3 nc = texture(n_stones, uv * 1.3 + vec2(0.31, 0.77)).xyz;
-	vec3 n = normalize(vec3((nf.xy - 0.5) * (1.0 - line * 0.5) * 1.3 + (ns.xy - 0.5) * stone * 1.5 + (nc.xy - 0.5) * clod * 2.2, 1.0));
-	float fade = 1.0 - smoothstep(25.0, 90.0, cam_dist);
-	vec2 rp = uv * 0.7;
-	vec3 r1 = texture(n_fine, rp + vec2(TIME * 0.03, TIME * 0.02)).xyz;
-	vec3 r2 = texture(n_fine, rp * 1.7 - vec2(TIME * 0.025, -TIME * 0.035)).xyz;
-	vec3 ripple = normalize(vec3((r1.xy + r2.xy - 1.0) * 0.06, 1.0));
-	n = normalize(mix(n, ripple, water));
-	NORMAL_MAP = mix(vec3(0.5, 0.5, 1.0), n * 0.5 + 0.5, max(fade, water));
-	NORMAL_MAP_DEPTH = 1.4;
-	AO = 1.0 - tracks * 0.3;
-	AO_LIGHT_AFFECT = 0.3;
+	float damp_k = 1.0 - smoothstep(0.1, 0.5, dry);
+	ROUGHNESS = mix(mix(mix(0.97, 0.8, damp_k), 0.34, wet), 0.02, water);
+	SPECULAR = mix(mix(0.18, 0.3, damp_k), 0.5, wet);
+
+	// Base tangente en metros a partir de las derivadas (no depende de las tangentes de la malla).
+	vec3 px = dFdx(VERTEX);
+	vec3 py = dFdy(VERTEX);
+	vec2 ux = dFdx(uv);
+	vec2 uy = dFdy(uv);
+	float det = ux.x * uy.y - uy.x * ux.y;
+	if (abs(det) > 1e-12) {
+		vec3 t = normalize((px * uy.y - py * ux.y) / det);
+		vec3 b = normalize((py * ux.x - px * uy.x) / det);
+		float k = (1.0 - smoothstep(40.0, 110.0, cam_dist)) * (1.0 - water) * mix(1.0, 0.6, wet);
+		vec2 rp = uv * 0.7;
+		vec2 w1 = texture(n_fine, rp + vec2(TIME * 0.03, TIME * 0.02)).xy + texture(n_fine, rp * 1.7 - vec2(TIME * 0.025, -TIME * 0.035)).xy - 1.0;
+		vec2 gr = vec2(hu, hv) / (1.0 + 0.9 * length(vec2(hu, hv))) * k + w1 * 0.06 * water;
+		NORMAL = normalize(NORMAL - t * gr.x - b * gr.y);
+	}
+	AO = mix(0.6, 1.0, max(ao, water));
+	AO_LIGHT_AFFECT = 0.25;
 }

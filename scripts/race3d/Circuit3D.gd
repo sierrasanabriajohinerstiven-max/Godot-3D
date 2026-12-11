@@ -258,7 +258,6 @@ func _build_track(visual: bool) -> void:
 		sm.set_shader_parameter("clods", noise_tex(0.02, 9, 256))
 		sm.set_shader_parameter("half_w", HALF_W)
 		sm.set_shader_parameter("n_fine", normal_tex(0.09, 5, 512, 6.0))
-		sm.set_shader_parameter("n_stones", normal_tex(0.12, 13, 512, 10.0, true))
 		var cells := normal_tex(0.12, 13, 512, 1.0, true)
 		cells.as_normal_map = false
 		sm.set_shader_parameter("stones", cells)
@@ -321,8 +320,8 @@ func _build_ground(visual: bool) -> void:
 	cnoise.frequency = 0.03
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var grass := Color(0.22, 0.32, 0.11)
-	var dry := Color(0.4, 0.39, 0.2)
+	var grass := Color(0.135, 0.2, 0.06)
+	var dry := Color(0.27, 0.255, 0.115)
 	var V: Array = []
 	var C: Array = []
 	for i in nx:
@@ -340,7 +339,7 @@ func _build_ground(visual: bool) -> void:
 			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
 			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
 			if d < 9.0:
-				c = c.lerp(Color(0.3, 0.22, 0.15), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
+				c = c.lerp(Color(0.2, 0.125, 0.07), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
 			c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
 			cr.append(c)
 		V.append(vr)
