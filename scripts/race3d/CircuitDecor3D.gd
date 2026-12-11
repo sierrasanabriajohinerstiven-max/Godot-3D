@@ -9,6 +9,7 @@ var _rng := RandomNumberGenerator.new()
 var _keep_out: Dictionary = {}   ## Celda → [(x, z, radio)] de construcciones y caminos: ahí no hay árboles.
 var roads: Roads3D
 var _rotors: Array[Node3D] = []
+var _tree_pos: Array[Vector3] = []   ## Pie de los árboles: los arbustos crecen al borde del bosque.
 
 
 func build(p_circuit: Circuit3D) -> void:
@@ -242,6 +243,7 @@ func _trees() -> void:
 		var s := _rng.randf_range(0.85, 1.35)
 		var tilt := Basis(Vector3(_rng.randf() - 0.5, 0, _rng.randf() - 0.5).normalized(), _rng.randf() * 0.04)
 		(xfs[k] as Array).append(Transform3D(tilt * Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.9, 1.15), s)), p))
+		_tree_pos.append(p)
 		var tint := Color(0.5, 0.5, 0.5).lerp(Color(0.56, 0.54, 0.42), _rng.randf()).darkened(_rng.randf() * 0.12)
 		(cols[k] as Array).append(tint)
 	for k in kinds.size():
@@ -253,8 +255,9 @@ func _trees() -> void:
 
 
 func _grass() -> void:
+	# Un prado real no es un mar de matas sueltas: el pasto alto queda al pie de la cerca (donde
+	# no pasa la segadora) y en algunos manchones; el resto es campo abierto.
 	var mesh := Foliage3D.grass_mesh()
-	# Por tramos de la vuelta para poder ocultarlos lejos de la cámara.
 	var chunk := 60.0
 	var d := 0.0
 	while d < circuit.length:
@@ -262,75 +265,102 @@ func _grass() -> void:
 		var cols: Array[Color] = []
 		var fl: Array[Transform3D] = []
 		var fc: Array[Color] = []
-		for k in 1500:
+		var spots: Array[Vector3] = []
+		for k in 22:
 			var xf := circuit.transform_at(d + _rng.randf() * chunk)
 			var side := -1.0 if _rng.randf() < 0.5 else 1.0
-			var lat := side * (Circuit3D.HALF_W + 1.6 + pow(_rng.randf(), 1.6) * 16.0)
-			var p := xf.origin + xf.basis.x * lat
+			var c := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + 2.4 + _rng.randf_range(-0.6, 1.6))
+			for j in _rng.randi_range(2, 6):
+				spots.append(c + xf.basis.z * _rng.randf_range(-1.2, 1.2) + xf.basis.x * side * _rng.randf_range(-0.5, 0.9))
+		for k in 7:
+			var xf := circuit.transform_at(d + _rng.randf() * chunk)
+			var side := -1.0 if _rng.randf() < 0.5 else 1.0
+			var c := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + _rng.randf_range(5.0, 20.0))
+			for j in _rng.randi_range(8, 20):
+				var r := pow(_rng.randf(), 0.7) * 2.6
+				var a := _rng.randf() * TAU
+				spots.append(c + Vector3(cos(a) * r, 0, sin(a) * r))
+		for p in spots:
 			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 1.2:
 				continue
 			p.y = circuit.ground_y(p.x, p.z) - 0.02
-			var s := _rng.randf_range(0.6, 1.3)
+			var s := _rng.randf_range(0.6, 1.25)
 			xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.8, 1.3), s)), p))
-			cols.append(Color(0.62, 0.62, 0.54).lerp(Color(0.72, 0.66, 0.46), _rng.randf() * 0.6))
-			if _rng.randf() < 0.14:
+			cols.append(_meadow_tint())
+			if _rng.randf() < 0.18:
 				fl.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * _rng.randf_range(0.7, 1.3)), p + Vector3(_rng.randf_range(-0.4, 0.4), 0, _rng.randf_range(-0.4, 0.4))))
 				fc.append(Color(0.5, 0.5, 0.5))
 		_mm(mesh, xfs, cols, null, false, 60.0)
 		_mm(Foliage3D.flower_mesh(), fl, fc, null, false, 45.0)
-		# Campo abierto: matas más grandes y espaciadas hasta 70 m de la pista, visibles de lejos,
-		# para que el prado tenga volumen también en la distancia (no solo color).
-		var far: Array[Transform3D] = []
-		var far_c: Array[Color] = []
-		for k in 900:
-			var xf := circuit.transform_at(d + _rng.randf() * chunk)
-			var side := -1.0 if _rng.randf() < 0.5 else 1.0
-			var p := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + 14.0 + _rng.randf() * 56.0)
-			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 12.0 or _blocked(p.x, p.z):
-				continue
-			p.y = circuit.ground_y(p.x, p.z) - 0.03
-			var s := _rng.randf_range(1.3, 2.4)
-			far.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.9, 1.5), s)), p))
-			far_c.append(Color(0.6, 0.6, 0.5).lerp(Color(0.74, 0.66, 0.42), _rng.randf()))
-		_mm(mesh, far, far_c, null, false, 170.0)
 		d += chunk
+
+
+## Tinte de las matas: claro y amarillento, del color del prado, para que no se vean como
+## manchas oscuras sobre el césped.
+func _meadow_tint() -> Color:
+	return Color(0.74, 0.74, 0.6).lerp(Color(0.86, 0.78, 0.52), _rng.randf())
 
 
 func _rocks() -> void:
 	var rocks: Array[Transform3D] = []
 	var rc: Array[Color] = []
-	var bushes: Array[Transform3D] = []
-	var bc: Array[Color] = []
-	for i in 260:
+	for i in 110:
 		var p := _spot(9.0, 40.0)
 		if p == Vector3.INF:
 			continue
-		if _rng.randf() < 0.45:
-			var s := _rng.randf_range(0.3, 1.3)
-			rocks.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.75, s)), p))
-			rc.append(Color(0.46, 0.44, 0.41).lightened(_rng.randf_range(-0.12, 0.08)))
-		else:
-			var s := _rng.randf_range(0.5, 1.1)
-			bushes.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.2, s * 0.8, s * 1.2)), p + Vector3(0, -0.1, 0)))
-			bc.append(Color(0.5, 0.5, 0.5).lerp(Color(0.58, 0.55, 0.42), _rng.randf()))
+		var s := _rng.randf_range(0.3, 1.3)
+		rocks.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s * 1.3, s * 0.75, s)), p))
+		rc.append(Color(0.46, 0.44, 0.41).lightened(_rng.randf_range(-0.12, 0.08)))
 	_mm(World3DView._lumpy(41, 0.3, 14, 9, 0.5), rocks, rc, _rock_mat())
-	# Tres tipos de arbusto y matas altas de hierba silvestre, repartidos al azar.
-	var groups: Array = [[], [], [], []]
-	var gcols: Array = [[], [], [], []]
-	for i in bushes.size():
-		var g := _rng.randi() % 4
-		var xf := bushes[i]
-		if g == 3:
-			xf = Transform3D(xf.basis.scaled(Vector3(2.2, 3.0, 2.2)), xf.origin + Vector3(0, 0.08, 0))
-		(groups[g] as Array).append(xf)
-		(gcols[g] as Array).append(bc[i].lerp(Color(0.62, 0.56, 0.38), 0.3 if g == 1 else 0.0))
-	var meshes := [Foliage3D.bush_mesh(17), Foliage3D.bush_mesh(29), Foliage3D.bush_mesh(53), Foliage3D.grass_mesh()]
-	for g in 4:
-		var gx: Array[Transform3D] = []
-		gx.assign(groups[g])
-		var gc: Array[Color] = []
-		gc.assign(gcols[g])
-		_mm(meshes[g], gx, gc, null, g < 3)
+	_thickets()
+
+
+## Arbustos agrupados en matorrales, casi todos al borde del bosque (al pie de los árboles) y
+## unos pocos sueltos en el campo, con pasto alto alrededor. Nada en medio de la pradera.
+func _thickets() -> void:
+	var meshes: Array[ArrayMesh] = [Foliage3D.bush_mesh(0, 17), Foliage3D.bush_mesh(0, 29), Foliage3D.bush_mesh(1, 41), Foliage3D.bush_mesh(2, 53), Foliage3D.grass_mesh()]
+	var xfs: Array = [[], [], [], [], []]
+	var cols: Array = [[], [], [], [], []]
+	for i in (22 if low_quality() else 46):
+		var c := Vector3.INF
+		if i % 5 != 0 and not _tree_pos.is_empty():
+			var a := _rng.randf() * TAU
+			c = _tree_pos[_rng.randi() % _tree_pos.size()] + Vector3(cos(a), 0, sin(a)) * _rng.randf_range(2.0, 4.0)
+		else:
+			c = _spot(14.0, 45.0)
+		if c == Vector3.INF:
+			continue
+		for j in _rng.randi_range(2, 5):
+			var a := _rng.randf() * TAU
+			var p := c + Vector3(cos(a), 0, sin(a)) * _rng.randf_range(0.0, 3.2)
+			if circuit.near_track(p.x, p.z) < 9.0 or _blocked(p.x, p.z):
+				continue
+			p.y = circuit.ground_y(p.x, p.z)
+			var r := _rng.randf()
+			var k := 0 if r < 0.25 else (1 if r < 0.5 else (2 if r < 0.72 else 3))
+			var s := _rng.randf_range(0.75, 1.3)
+			(xfs[k] as Array).append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.85, 1.15), s)), p))
+			var tint := Color(0.5, 0.5, 0.5).lerp(Color(0.57, 0.55, 0.42), _rng.randf()).darkened(_rng.randf() * 0.08)
+			if k == 2:
+				tint = tint.lerp(Color(0.42, 0.47, 0.46), 0.6)   # enebro: verde azulado oscuro
+			elif k == 3:
+				tint = tint.lerp(Color(0.6, 0.6, 0.44), 0.5)    # avellano: verde claro
+			(cols[k] as Array).append(tint)
+			for g in _rng.randi_range(2, 5):
+				var b := _rng.randf() * TAU
+				var q := p + Vector3(cos(b), 0, sin(b)) * _rng.randf_range(0.9, 2.2) * s
+				if circuit.near_track(q.x, q.z) < 8.0:
+					continue
+				q.y = circuit.ground_y(q.x, q.z) - 0.02
+				var gs := _rng.randf_range(1.0, 1.6)
+				(xfs[4] as Array).append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(gs, gs * 1.3, gs)), q))
+				(cols[4] as Array).append(_meadow_tint())
+	for k in meshes.size():
+		var a: Array[Transform3D] = []
+		a.assign(xfs[k])
+		var c: Array[Color] = []
+		c.assign(cols[k])
+		_mm(meshes[k], a, c, null, k < 4)
 
 
 ## Cerca rústica de ramas sobre las vallas invisibles.

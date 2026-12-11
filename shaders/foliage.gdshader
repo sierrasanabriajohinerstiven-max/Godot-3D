@@ -21,6 +21,11 @@ void vertex() {
 }
 
 void fragment() {
+	// Las normales son las de la copa, no las de la tarjeta: valen igual por detrás (sin esto, media
+	// copa queda a oscuras).
+	if (!FRONT_FACING) {
+		NORMAL = -NORMAL;
+	}
 	vec4 c = texture(tex, UV);
 	// Las mipmaps promedian el alfa y el follaje lejano "se deshoja": se compensa con la derivada.
 	vec2 px = UV * vec2(textureSize(tex, 0));
@@ -37,5 +42,5 @@ void fragment() {
 	ALPHA_ANTIALIASING_EDGE = 0.3;
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.25;
-	BACKLIGHT = vec3(translucency) * ALBEDO * 2.0;
+	BACKLIGHT = vec3(translucency) * ALBEDO * vec3(1.6, 1.8, 0.8);
 }

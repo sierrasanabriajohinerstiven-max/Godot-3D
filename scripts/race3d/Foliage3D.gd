@@ -65,29 +65,33 @@ static func leaf_texture() -> Texture2D:
 
 static func needle_texture() -> Texture2D:
 	return _tex("needle", func() -> Image:
-		var img := Image.create(256, 512, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0.1, 0.18, 0.1, 0.0))
+		# Rama de abeto desde arriba: eje con ramillas a 45° y agujas cortas a los dos lados.
+		var img := Image.create(512, 512, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.2, 0.29, 0.14, 0.0))
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 8
-		# Rama de pino vista desde arriba: eje central (de abajo arriba) con ramillas y agujas.
-		for y in range(500, 10, -2):
-			var t := 1.0 - y / 512.0
-			var half_w := 118.0 * sin(clampf(t * 1.15, 0.0, 1.0) * PI) + 6.0
+		var wood := Color(0.3, 0.23, 0.16)
+		var twigs: Array = [[Vector2(256, 510), Vector2(256, 24)]]
+		for i in 17:
+			var t := i / 17.0
+			var y := lerpf(470.0, 50.0, t)
+			var l := 215.0 * pow(sin(clampf(0.18 + t * 0.9, 0.0, 1.0) * PI), 0.75) * rng.randf_range(0.75, 1.05) + 18.0
 			for side: float in [-1.0, 1.0]:
-				var len_n := half_w * rng.randf_range(0.6, 1.0)
-				var col := Color(0.09, 0.2, 0.1).lerp(Color(0.2, 0.33, 0.15), rng.randf())
-				for k in int(len_n):
-					var x: float = 128.0 + float(side) * k
-					var yy := y - int(k * 0.45)
-					if yy >= 0 and x >= 0 and x < 256:
-						img.set_pixel(int(x), yy, Color(col.r, col.g, col.b, 1.0))
-						if yy + 2 < 512:
-							img.set_pixel(int(x), yy + 2, Color(col.r * 0.7, col.g * 0.7, col.b * 0.7, 1.0))
-						if yy + 1 < 512:
-							img.set_pixel(int(x), yy + 1, Color(col.r * 0.8, col.g * 0.8, col.b * 0.8, 1.0))
-		for y in 512:
-			for x in range(125, 131):
-				img.set_pixel(x, y, Color(0.25, 0.18, 0.12, 1.0))
+				var a := Vector2(256, y + rng.randf_range(-8.0, 8.0))
+				twigs.append([a, a + Vector2(side * l, -l * rng.randf_range(0.45, 0.75))])
+		for tw: Array in twigs:
+			var a: Vector2 = tw[0]
+			var b: Vector2 = tw[1]
+			var dir := (b - a).normalized()
+			_stem(img, a, b, 2.0, wood)
+			var n := int(a.distance_to(b) / 4.0)
+			for k in n:
+				var p := a.lerp(b, float(k) / n)
+				var len_n := rng.randf_range(16.0, 26.0) * (1.0 - 0.45 * float(k) / n)
+				for side: float in [-1.0, 1.0]:
+					var nd := dir.rotated(side * rng.randf_range(0.55, 0.95))
+					var col := Color(0.2, 0.31, 0.15).lerp(Color(0.38, 0.47, 0.23), rng.randf())
+					_stem(img, p, p + nd * len_n, 1.0, col)
 		return img)
 
 
@@ -188,144 +192,168 @@ static func _card(st: SurfaceTool, c: Vector3, right: Vector3, up: Vector3, crow
 		st.add_vertex(p)
 
 
-## Árbol de hoja ancha: tronco, 4-5 ramas y una copa irregular de ~44 racimos.
+## Árbol de hoja ancha con copa baja e irregular. Formas: 0 roble ancho, 1 arce, 2 álamo alto.
 static func broadleaf_mesh(seed_v: int, detailed: bool = true) -> ArrayMesh:
 	var key := "broad_%d_%s" % [seed_v, detailed]
 	if _cache.has(key):
 		return _cache[key]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
-	var h := rng.randf_range(4.2, 5.6)
-	var crown_c := Vector3(0, h + 1.6, 0)
-	var crown_r := Vector3(rng.randf_range(2.4, 3.0), rng.randf_range(2.2, 2.8), rng.randf_range(2.4, 3.0))
+	var shape: Array = [[3.4, Vector3(3.9, 2.9, 3.9), 0.36, 1050], [3.2, Vector3(3.0, 3.3, 3.0), 0.28, 900], [3.6, Vector3(1.9, 4.4, 1.9), 0.22, 750]][seed_v % 3]
+	var h: float = shape[0] * rng.randf_range(0.9, 1.1)
+	var crown_r: Vector3 = shape[1]
+	var crown_c := Vector3(0, h + crown_r.y * 0.72, 0)
+	var trunk_r: float = shape[2]
 	var bark := SurfaceTool.new()
 	bark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_trunk(bark, Vector3(0, -0.3, 0), Vector3(0, h, 0), 0.28, 0.16)
+	var lean := Vector3(rng.randf_range(-0.3, 0.3), 0, rng.randf_range(-0.3, 0.3))
+	var mid := Vector3(0, h * 0.5, 0) + lean * 0.4
+	var top := Vector3(0, h + crown_r.y * 0.5, 0) + lean
+	_trunk(bark, Vector3(0, -0.3, 0), Vector3(0, 0.35, 0), trunk_r * 1.7, trunk_r * 1.08, 10)   # cuello de las raíces
+	_trunk(bark, Vector3(0, 0.35, 0), mid, trunk_r * 1.08, trunk_r * 0.85, 10)
+	_trunk(bark, mid, top, trunk_r * 0.85, trunk_r * 0.3, 8)
 	var leaves := SurfaceTool.new()
 	leaves.begin(Mesh.PRIMITIVE_TRIANGLES)
-	if detailed:
-		_leafy_crown(leaves, bark, rng, Vector3(0, h * 0.75, 0), crown_c - Vector3(0, 0.5, 0), crown_r * 1.15, 700, Vector2(0.5, 0.8))
-		var dm := ArrayMesh.new()
-		bark.commit(dm)
-		leaves.commit(dm)
-		dm.surface_set_material(0, bark_material())
-		dm.surface_set_material(1, foliage_material(leafy_twig_texture(), 0.45))
-		_cache[key] = dm
-		return dm
-	for b in 5:
-		var a := TAU * b / 5.0 + rng.randf()
-		var from := Vector3(0, h * rng.randf_range(0.6, 0.95), 0)
-		var to := crown_c + Vector3(cos(a) * crown_r.x * 0.7, rng.randf_range(-0.6, 0.8), sin(a) * crown_r.z * 0.7)
-		_trunk(bark, from, to, 0.11, 0.04, 5)
-	for i in 70:
-		# Puntos en la superficie del elipsoide (algo hacia dentro): la copa se ve llena.
-		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.7, 1), rng.randf_range(-1, 1)).normalized()
-		var c := crown_c + dir * crown_r * rng.randf_range(0.55, 1.0)
-		var s := rng.randf_range(1.1, 1.6)
-		var yaw := rng.randf() * TAU
-		var right := Vector3(cos(yaw), 0, sin(yaw)) * s
-		var up := (Vector3.UP * cos(0.4) + dir * 0.5).normalized() * s
-		var tone := rng.randf_range(0.88, 1.12)
-		_card(leaves, c, right, up, crown_c, crown_r, tone)
-		_card(leaves, c, up.cross(right).normalized() * s, up, crown_c, crown_r, tone)
+	var count: int = shape[3] if detailed else 260
+	var size := Vector2(0.55, 0.85) if detailed else Vector2(1.0, 1.4)
+	_leafy_crown(leaves, bark, rng, mid.lerp(top, 0.35), crown_c, crown_r, count, size)
 	var mesh := ArrayMesh.new()
 	bark.commit(mesh)
 	leaves.commit(mesh)
 	mesh.surface_set_material(0, bark_material())
-	mesh.surface_set_material(1, foliage_material(leaf_texture()))
+	mesh.surface_set_material(1, foliage_material(leafy_twig_texture(), 0.45))
 	_cache[key] = mesh
 	return mesh
 
 
-## Pino: tronco recto y pisos de ramas caídas (tarjetas de agujas) que se acortan hacia arriba.
+## Abeto: tronco recto y muchos verticilos de ramas que caen y levantan la punta; cada rama son
+## dos tarjetas cruzadas para que tenga cuerpo desde cualquier ángulo.
 static func pine_mesh(seed_v: int) -> ArrayMesh:
 	var key := "pine_%d" % seed_v
 	if _cache.has(key):
 		return _cache[key]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
-	var h := rng.randf_range(8.0, 11.0)
+	var h := rng.randf_range(9.0, 12.5)
 	var bark := SurfaceTool.new()
 	bark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	_trunk(bark, Vector3(0, -0.3, 0), Vector3(0, h, 0), 0.26, 0.05)
+	_trunk(bark, Vector3(0, -0.3, 0), Vector3(0, h * 0.97, 0), 0.26, 0.025, 9)
 	var nd := SurfaceTool.new()
 	nd.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var crown_c := Vector3(0, h * 0.55, 0)
-	var crown_r := Vector3(2.5, h * 0.5, 2.5)
-	var y := 1.4
-	while y < h:
-		var t := (y - 1.4) / (h - 1.4)
-		var reach := lerpf(2.6, 0.45, t) * rng.randf_range(0.9, 1.1)
-		var n := int(lerpf(7.0, 4.0, t))
+	var y0 := rng.randf_range(0.7, 1.2)
+	var base_r := h * 0.23
+	var y := y0
+	while y < h * 0.98:
+		var t := (y - y0) / (h - y0)
+		var reach := (base_r * pow(1.0 - t, 0.85) + 0.22) * rng.randf_range(0.85, 1.12)
+		var n := int(lerpf(9.0, 5.0, t))
+		var a0 := rng.randf() * TAU
 		for k in n:
-			var a := TAU * k / n + rng.randf() * 0.6 + y
+			var a := a0 + TAU * k / n + rng.randf_range(-0.25, 0.25)
 			var out := Vector3(cos(a), 0, sin(a))
-			var droop := -0.35 - rng.randf() * 0.2
+			var r := reach * rng.randf_range(0.75, 1.1)
+			var droop := lerpf(-0.45, 0.35, t) + rng.randf_range(-0.12, 0.12)
 			var along := (out + Vector3.UP * droop).normalized()
-			var mid := Vector3(0, y, 0) + along * reach * 0.5
-			var width := out.cross(Vector3.UP) * reach * 0.42
-			var up := along * reach * 0.55
-			var v := [mid - width - up, mid + width - up, mid + width + up, mid - width + up]
-			var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
-			for q in [0, 1, 2, 0, 2, 3]:
-				var p: Vector3 = v[q]
-				nd.set_normal((((p - crown_c) / crown_r).normalized() + Vector3.UP * 0.5).normalized())
-				var sh := lerpf(0.55, 1.0, clampf(float(q % 3) * 0.5 + 0.3, 0.0, 1.0)) * lerpf(0.8, 1.05, t)
-				nd.set_color(Color(sh, sh, sh))
-				nd.set_uv(uv[q])
-				nd.add_vertex(p)
-		y += lerpf(0.75, 0.45, t)
+			var side := out.cross(Vector3.UP).normalized()
+			var base := Vector3(0, y + rng.randf_range(-0.12, 0.12), 0)
+			var tone := rng.randf_range(0.8, 1.1)
+			for tilt: float in [0.45, -0.45]:
+				var w := side.rotated(along, tilt) * r * 0.46
+				_branch_card(nd, base, along * r, w, tone, t)
+		y += lerpf(0.42, 0.26, t)
+	_branch_card(nd, Vector3(0, h * 0.9, 0), Vector3(0, h * 0.12, 0), Vector3(0.2, 0, 0), 1.0, 1.0)
+	_branch_card(nd, Vector3(0, h * 0.9, 0), Vector3(0, h * 0.12, 0), Vector3(0, 0, 0.2), 1.0, 1.0)
 	var mesh := ArrayMesh.new()
 	bark.commit(mesh)
 	nd.commit(mesh)
 	mesh.surface_set_material(0, bark_material())
-	mesh.surface_set_material(1, foliage_material(needle_texture(), 0.25))
+	mesh.surface_set_material(1, foliage_material(needle_texture(), 0.2))
 	_cache[key] = mesh
 	return mesh
 
 
-## Arbusto: racimos de hojas en media esfera, sin tronco.
-static func bush_mesh(seed_v: int = 17) -> ArrayMesh:
-	var key := "bush_%d" % seed_v
+## Rama de abeto: tarjeta de base a punta, oscura junto al tronco y clara en los brotes.
+static func _branch_card(st: SurfaceTool, base: Vector3, along: Vector3, w: Vector3, tone: float, t: float) -> void:
+	var out := Vector3(along.x, 0, along.z).normalized()
+	var v := [base - w, base + w, base + along + w, base + along - w]
+	var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+	for q in [0, 1, 2, 0, 2, 3]:
+		var tip := 1.0 if q >= 2 else 0.0
+		var sh := tone * lerpf(0.42, 1.0, tip) * lerpf(0.85, 1.05, t)
+		st.set_normal((out + Vector3.UP * lerpf(0.5, 0.9, tip)).normalized())
+		st.set_color(Color(sh, sh, sh * 0.97))
+		st.set_uv(uv[q])
+		st.add_vertex(v[q])
+
+
+## Arbustos de campo con tres formas reales:
+##  0 mata densa y redondeada (espino, aligustre): varios lóbulos sobre tallos leñosos.
+##  1 mata baja que se extiende por el suelo (enebro rastrero), ancha y poco alta.
+##  2 grupo de retoños altos y abiertos (avellano): varas finas con hojas en la mitad de arriba.
+static func bush_mesh(kind: int, seed_v: int) -> ArrayMesh:
+	var key := "bush_%d_%d" % [kind, seed_v]
 	if _cache.has(key):
 		return _cache[key]
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_v
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	# Arbusto: varios lóbulos irregulares (no una bola), racimos pequeños e inclinados, más
-	# densos por fuera; el interior y la base quedan en sombra.
-	var cc := Vector3(0, 0.45, 0)
-	var cr := Vector3(1.1, 0.8, 1.1)
-	var lobes: Array[Vector3] = []
-	for l in rng.randi_range(3, 6):
-		lobes.append(Vector3(rng.randf_range(-0.55, 0.55), rng.randf_range(0.25, 0.7), rng.randf_range(-0.55, 0.55)))
-	for i in rng.randi_range(110, 140):
-		var lobe: Vector3 = lobes[i % lobes.size()]
-		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 1), rng.randf_range(-1, 1)).normalized()
-		var c := lobe + dir * rng.randf_range(0.25, 0.6)
-		var sz := rng.randf_range(0.16, 0.27)
-		var yaw := rng.randf() * TAU
-		var right := Vector3(cos(yaw), rng.randf_range(-0.3, 0.3), sin(yaw)).normalized() * sz
-		var up := (Vector3.UP + dir * 0.5).normalized() * sz
-		_card(st, c + dir * sz * 0.3, right, up, cc, cr, rng.randf_range(0.85, 1.1))
-	var mesh := st.commit()
-	mesh.surface_set_material(0, foliage_material(leafy_twig_texture(), 0.45))
-	# Ramitas leñosas que asoman por debajo de las hojas.
 	var wood := SurfaceTool.new()
 	wood.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for l in lobes.size():
-		var lobe: Vector3 = lobes[l]
-		var base := Vector3(rng.randf_range(-0.12, 0.12), 0, rng.randf_range(-0.12, 0.12))
-		var side := (lobe - base).cross(Vector3.UP).normalized() * 0.025
-		for p: Vector3 in [base - side, lobe, base + side, base + side, lobe, base - side]:
-			wood.set_normal(Vector3.UP)
-			wood.set_uv(Vector2(0.5, p.y))
-			wood.add_vertex(p)
+	var root := Vector3(rng.randf_range(-0.06, 0.06), -0.15, rng.randf_range(-0.06, 0.06))
+	if kind == 2:
+		var cc := Vector3(0, 1.35, 0)
+		var cr := Vector3(1.0, 1.1, 1.0)
+		for s in rng.randi_range(7, 10):
+			var out := Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)).normalized()
+			var base := root + out * rng.randf_range(0.0, 0.18)
+			var top := base + out * rng.randf_range(0.35, 0.9) + Vector3.UP * rng.randf_range(1.5, 2.5)
+			var mid := base.lerp(top, 0.5) + out * rng.randf_range(0.05, 0.2)
+			_trunk(wood, base, mid, 0.03, 0.022, 5)
+			_trunk(wood, mid, top, 0.022, 0.008, 5)
+			for i in rng.randi_range(16, 24):
+				var t := rng.randf_range(0.4, 1.0)
+				var on := base.lerp(mid, t * 2.0) if t < 0.5 else mid.lerp(top, t * 2.0 - 1.0)
+				var dir := (out + Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 0.6), rng.randf_range(-1, 1))).normalized()
+				_shell_card(st, rng, on + dir * rng.randf_range(0.08, 0.25), dir, rng.randf_range(0.18, 0.28), cc, cr)
+	else:
+		var low := kind == 1
+		var cc := Vector3(0, 0.3 if low else 0.6, 0)
+		var cr := (Vector3(1.4, 0.42, 1.4) if low else Vector3(1.0, 0.78, 1.0)) * rng.randf_range(0.9, 1.1)
+		var lobes: Array[Vector3] = []
+		var radii: Array[Vector3] = []
+		for l in rng.randi_range(5, 7) if low else rng.randi_range(4, 6):
+			var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 0.8), rng.randf_range(-1, 1)).normalized()
+			var c := cc + d * cr * rng.randf_range(0.3, 0.55)
+			c.y = maxf(c.y, 0.22 if low else 0.36)
+			lobes.append(c)
+			radii.append(Vector3(0.65, 0.3, 0.65) * rng.randf_range(0.85, 1.15) if low else Vector3.ONE * rng.randf_range(0.42, 0.62))
+			_trunk(wood, root, root.lerp(c, 0.85), 0.04, 0.016, 5)
+		for i in 230 if low else 270:
+			var l := i % lobes.size()
+			var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.35, 1), rng.randf_range(-1, 1)).normalized()
+			var c: Vector3 = lobes[l] + dir * radii[l] * rng.randf_range(0.7, 1.0)
+			c.y = maxf(c.y, 0.08 if low else 0.12)   # casi hasta el suelo; entre las hojas asoman los tallos
+			_shell_card(st, rng, c, dir, rng.randf_range(0.2, 0.32), cc, cr)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, foliage_material(leafy_twig_texture(), 0.45))
 	wood.commit(mesh)
 	mesh.surface_set_material(1, bark_material())
 	_cache[key] = mesh
 	return mesh
+
+
+## Ramillete sobre la superficie de un arbusto: casi de cara hacia fuera, con la punta de la
+## ramita apuntando hacia arriba y afuera (nunca colgando).
+static func _shell_card(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3, dir: Vector3, sz: float, cc: Vector3, cr: Vector3) -> void:
+	var t1 := dir.cross(Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT).normalized()
+	var t2 := dir.cross(t1)
+	var a := rng.randf() * TAU
+	var tu := t1 * cos(a) + t2 * sin(a)
+	if tu.y < 0.0:
+		tu = -tu
+	var tr := dir.cross(tu)
+	_card(st, c, tr * sz, (tu + dir * 0.6).normalized() * sz, cc, cr, rng.randf_range(0.85, 1.1))
 
 
 ## Mata de pasto: tres tarjetas cruzadas con la textura de briznas.
@@ -489,7 +517,7 @@ static func leafy_twig_texture() -> Texture2D:
 	return _tex("leaf2", func() -> Image:
 		var n := 512
 		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
-		img.fill(Color(0.16, 0.24, 0.09, 0.0))
+		img.fill(Color(0.28, 0.37, 0.14, 0.0))
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 8
 		for b in 3:
@@ -507,8 +535,8 @@ static func leafy_twig_texture() -> Texture2D:
 						continue
 					var la: float = dir.angle() + side * rng.randf_range(0.6, 1.2)
 					var tone := rng.randf()
-					var col := Color(0.17, 0.3, 0.08).lerp(Color(0.36, 0.46, 0.14), tone)
-					if rng.randf() < 0.08:
+					var col := Color(0.23, 0.35, 0.12).lerp(Color(0.44, 0.53, 0.2), tone)
+					if rng.randf() < 0.03:
 						col = Color(0.55, 0.5, 0.18)   # hoja amarillenta
 					var stalk := p + Vector2(cos(la), sin(la)) * 10.0
 					_stem(img, p, stalk, 1.5, Color(0.3, 0.32, 0.14))
@@ -532,16 +560,16 @@ static func _stem(img: Image, a: Vector2, b: Vector2, w: float, col: Color) -> v
 ## agrupados en varias "nubes" (no un solo globo), cada uno inclinado hacia fuera.
 static func _leafy_crown(st: SurfaceTool, bark: SurfaceTool, rng: RandomNumberGenerator, trunk_top: Vector3, crown_c: Vector3, crown_r: Vector3, count: int, size: Vector2) -> void:
 	var clumps: Array[Vector3] = []
-	for k in rng.randi_range(5, 8):
+	for k in rng.randi_range(9, 13):
 		var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 1), rng.randf_range(-1, 1)).normalized()
-		var c := crown_c + d * crown_r * rng.randf_range(0.3, 0.6)
+		var c := crown_c + d * crown_r * rng.randf_range(0.35, 0.68)
 		clumps.append(c)
 		var from := trunk_top.lerp(crown_c, rng.randf_range(0.0, 0.4))
 		_trunk(bark, from, c, 0.09, 0.03, 5)
 	for i in count:
 		var cc: Vector3 = clumps[i % clumps.size()]
 		var d := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.6, 1), rng.randf_range(-1, 1)).normalized()
-		var c := cc + d * crown_r * rng.randf_range(0.2, 0.62)
+		var c := cc + d * crown_r * rng.randf_range(0.14, 0.42)
 		var s := rng.randf_range(size.x, size.y)
 		var out := (c - crown_c).normalized()
 		var right := out.cross(Vector3.UP).normalized()
