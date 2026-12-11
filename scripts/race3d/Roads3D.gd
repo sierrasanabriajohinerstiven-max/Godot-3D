@@ -9,6 +9,7 @@ const SHOULDER := 1.3      ## m de arcén de grava a cada lado.
 const GAP := 80.0          ## m entre la pista y la carretera.
 const STEP := 2.0          ## m entre secciones de la cinta.
 const POLE_EVERY := 46.0   ## m entre postes de luz.
+const GRASS_EDGE := 2.2   ## m de cinta extra donde el pasto del campo invade la grava.
 
 var circuit: Circuit3D
 var ring := PackedVector3Array()   ## Centro de la carretera (y = suelo), cada STEP m, cerrada.
@@ -20,7 +21,7 @@ func build(p_circuit: Circuit3D) -> void:
 	circuit = p_circuit
 	_noise = Circuit3D.noise_tex(0.05, 31, 256)
 	ring = _plan_ring()
-	add_child(_ribbon(ring, ROAD_HALF + SHOULDER, 0.03, _mat(true, ROAD_HALF + SHOULDER), true))
+	add_child(_ribbon(ring, ROAD_HALF + SHOULDER + GRASS_EDGE, 0.04, _mat(true, ROAD_HALF + SHOULDER), true))
 	add_child(_ribbon(ring, ROAD_HALF, 0.07, _mat(false, ROAD_HALF), true))
 	_poles()
 
@@ -60,7 +61,7 @@ func add_lane(from: Vector3, out_dir: Vector3) -> void:
 			return   # nunca cruza la pista
 		pts.append(Vector3(p.x, 0, p.y))
 	lanes.append(pts)
-	add_child(_ribbon(pts, 1.9, 0.05, _mat(true, 1.9), false))
+	add_child(_ribbon(pts, 1.9 + GRASS_EDGE, 0.05, _mat(true, 1.9), false))
 	# Buzón junto a la carretera.
 	var side := (Vector2(from.x, from.z) - b).normalized()
 	var mp := b + side * (ROAD_HALF + SHOULDER + 0.6) + Vector2(-side.y, side.x) * 2.6
@@ -119,10 +120,11 @@ func _plan_ring() -> PackedVector3Array:
 	return out
 
 
-## Cinta pegada al terreno a lo largo de `path` (de ancho 2·half), en trozos para el recorte.
+## Cinta pegada al terreno a lo largo de `path` (de ancho 2·half), en trozos para el recorte. Lleva
+## el color del prado en los vértices para que el pasto del borde sea el mismo que el del campo.
 func _ribbon(path: PackedVector3Array, half: float, lift: float, m: Material, closed: bool) -> Node3D:
 	var root := Node3D.new()
-	var cols := 7
+	var cols := 11 if half > 5.0 else 7
 	var n := path.size()
 	var rows: Array = []
 	var along := 0.0
@@ -138,7 +140,7 @@ func _ribbon(path: PackedVector3Array, half: float, lift: float, m: Material, cl
 			var lat := lerpf(-half, half, float(c) / (cols - 1))
 			var q := path[i] + right * lat
 			q.y = circuit.ground_y(q.x, q.z) + lift
-			row.append([q, Vector2(lat, along)])
+			row.append([q, Vector2(lat, along), circuit.ground_color(q.x, q.z, circuit.near_track(q.x, q.z))])
 		rows.append(row)
 	if closed:
 		rows.append(rows[0])
@@ -166,6 +168,7 @@ func _ribbon(path: PackedVector3Array, half: float, lift: float, m: Material, cl
 					if v_fix > 0.0 and o >= 2:
 						uv.y = v_fix
 					st.set_uv(uv)
+					st.set_color(e[2])
 					st.add_vertex(e[0])
 		st.index()
 		st.generate_normals()
@@ -184,6 +187,8 @@ func _mat(gravel: bool, half: float) -> ShaderMaterial:
 	m.set_shader_parameter("gravel", gravel)
 	m.set_shader_parameter("half_w", half)
 	m.set_shader_parameter("noise", _noise)
+	m.set_shader_parameter("m_grain", circuit.meadow_tex[0])
+	m.set_shader_parameter("m_patches", circuit.meadow_tex[1])
 	return m
 
 

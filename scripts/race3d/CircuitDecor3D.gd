@@ -276,6 +276,19 @@ func _grass() -> void:
 			var c := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + 2.4 + _rng.randf_range(-0.6, 1.6))
 			for j in _rng.randi_range(2, 6):
 				spots.append(c + xf.basis.z * _rng.randf_range(-1.2, 1.2) + xf.basis.x * side * _rng.randf_range(-0.5, 0.9))
+		# Matas al pie del talud, donde la tierra de la pista se encuentra con el pasto.
+		var edge: Array[Vector3] = []
+		for k in 16:
+			var dd := d + _rng.randf() * chunk
+			var xf := circuit.transform_at(dd)
+			var side := -1.0 if _rng.randf() < 0.5 else 1.0
+			for j in _rng.randi_range(2, 4):
+				var q := xf.origin + xf.basis.x * side * (Circuit3D.HALF_W + _rng.randf_range(0.2, 1.7)) + xf.basis.z * _rng.randf_range(-0.7, 0.7)
+				var i := circuit._index_at(dd)
+				if circuit._hits_track(q, i):
+					continue
+				q.y = circuit._surface_height(i, q) - 0.03
+				edge.append(q)
 		for k in 7:
 			var xf := circuit.transform_at(d + _rng.randf() * chunk)
 			var side := -1.0 if _rng.randf() < 0.5 else 1.0
@@ -284,6 +297,10 @@ func _grass() -> void:
 				var r := pow(_rng.randf(), 0.7) * 2.6
 				var a := _rng.randf() * TAU
 				spots.append(c + Vector3(cos(a) * r, 0, sin(a) * r))
+		for p in edge:
+			var s := _rng.randf_range(0.45, 0.9)
+			xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.8, 1.2), s)), p))
+			cols.append(_meadow_tint())
 		for p in spots:
 			if circuit.near_track(p.x, p.z) < Circuit3D.HALF_W + 1.2:
 				continue

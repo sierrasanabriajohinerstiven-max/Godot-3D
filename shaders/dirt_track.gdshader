@@ -2,6 +2,9 @@ shader_type spatial;
 // Tierra de motocross: un solo mapa de alturas (roderas, terrones, grano y tacos) del que salen
 // a la vez el relieve y el color: lo hundido está húmedo y oscuro, lo alto seco y claro.
 // UV en metros: x = lateral desde el centro, y = recorrido.
+// Por los taludes (UV2.x > 0) crece el mismo pasto que en el campo, con un borde irregular.
+
+#include "res://shaders/meadow_inc.gdshaderinc"
 
 uniform sampler2D grain : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D clods : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -11,15 +14,19 @@ uniform float half_w = 7.0;
 uniform vec4 puddles[8];
 uniform int puddle_count = 0;
 uniform vec2 mud_range = vec2(-100.0, -100.0);
+uniform sampler2D m_grain : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D m_patches : filter_linear_mipmap_anisotropic, repeat_enable;
 
 const vec3 DAMP = vec3(0.085, 0.045, 0.023);
 const vec3 EARTH = vec3(0.2, 0.112, 0.058);
 const vec3 DRY = vec3(0.34, 0.208, 0.115);
 
 varying float cam_dist;
+varying vec3 wpos;
 
 void vertex() {
 	cam_dist = length((MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
 vec2 rot(vec2 p, float a) {
@@ -110,10 +117,25 @@ void fragment() {
 	col = mix(col, col * 0.5, wet * 0.8);
 	col = mix(col, vec3(0.06, 0.04, 0.025), water);
 
+	// Pasto: sube por el talud y se mete a ratos en el cordón de tierra suelta del borde.
+	// Borde irregular en tres escalas: entrantes de metros, matas de palmo y briznas sueltas.
+	vec2 wq = wpos.xz;
+	float edge_n = (texture(clods, uv * 0.05 + 0.31).r - 0.5) * 5.0 + (texture(m_grain, wq * 0.31).r - 0.5) * 3.6 + (texture(m_grain, wq * 1.7 + 0.4).r - 0.5) * 1.6;
+	float grass = smoothstep(half_w - 0.3, half_w + 0.9, lat + edge_n);
+	// Matas sueltas que han ido ganando terreno al cordón de tierra del borde.
+	float tuft = smoothstep(0.64, 0.72, texture(m_grain, wq * 0.9 + 0.17).r) * smoothstep(half_w - 2.2, half_w - 0.8, lat);
+	grass = max(grass, tuft * 0.85);
+	grass = max(grass, smoothstep(0.55, 0.9, UV2.x));
+	grass *= 1.0 - water;
+	vec3 meadow = meadow_albedo(wpos, COLOR.rgb, 0.0, CAMERA_POSITION_WORLD, m_grain, m_patches);
+	// Al pie de la hierba la tierra se oscurece (humedad y raíces).
+	col *= 1.0 - 0.25 * smoothstep(0.0, 0.5, grass) * (1.0 - grass);
+	col = mix(col, meadow, grass);
+
 	ALBEDO = col;
 	float damp_k = 1.0 - smoothstep(0.1, 0.5, dry);
-	ROUGHNESS = mix(mix(mix(0.97, 0.8, damp_k), 0.34, wet), 0.02, water);
-	SPECULAR = mix(mix(0.18, 0.3, damp_k), 0.5, wet);
+	ROUGHNESS = mix(mix(mix(mix(0.97, 0.8, damp_k), 0.34, wet), 0.02, water), 0.95, grass);
+	SPECULAR = mix(mix(mix(0.18, 0.3, damp_k), 0.5, wet), 0.15, grass);
 
 	// Base tangente en metros a partir de las derivadas (no depende de las tangentes de la malla).
 	vec3 px = dFdx(VERTEX);
@@ -128,8 +150,11 @@ void fragment() {
 		vec2 rp = uv * 0.7;
 		vec2 w1 = texture(n_fine, rp + vec2(TIME * 0.03, TIME * 0.02)).xy + texture(n_fine, rp * 1.7 - vec2(TIME * 0.025, -TIME * 0.035)).xy - 1.0;
 		vec2 gr = vec2(hu, hv) / (1.0 + 0.9 * length(vec2(hu, hv))) * k + w1 * 0.06 * water;
+		gr *= 1.0 - grass;
 		NORMAL = normalize(NORMAL - t * gr.x - b * gr.y);
+		vec2 ms = meadow_slope(wpos, CAMERA_POSITION_WORLD, 0.0, m_grain) * grass;
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(ms.x, 0.0, ms.y, 0.0)).xyz);
 	}
-	AO = mix(0.6, 1.0, max(ao, water));
+	AO = mix(0.6, 1.0, max(max(ao, water), grass));
 	AO_LIGHT_AFFECT = 0.25;
 }

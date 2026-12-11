@@ -39,10 +39,20 @@ var _banks: PackedFloat32Array = PackedFloat32Array()
 var world_center := Vector2.ZERO   ## Centro del trazado (el campo y las montañas giran en torno a él).
 var world_r: float = 0.0             ## Radio que abarca todo el trazado.
 var _rng := RandomNumberGenerator.new()
+var _cnoise: FastNoiseLite
+var meadow_tex: Array = []   ## Texturas del prado (las usa también el pasto de los taludes).
+
+const GRASS := Color(0.135, 0.2, 0.06)
+const DRY_GRASS := Color(0.27, 0.255, 0.115)
+const EDGE_DIRT := Color(0.2, 0.125, 0.07)
 
 
 func build(visual: bool) -> void:
 	_rng.seed = 7
+	_cnoise = FastNoiseLite.new()
+	_cnoise.seed = 5
+	_cnoise.frequency = 0.03
+	meadow_tex = [noise_tex(0.09, 17, 256), noise_tex(0.015, 23, 256)]
 	_sample_centerline()
 	_build_track(visual)
 	_build_ground(visual)
@@ -267,6 +277,8 @@ func _build_track(visual: bool) -> void:
 		sm.set_shader_parameter("puddles", pd)
 		sm.set_shader_parameter("puddle_count", pd.size())
 		sm.set_shader_parameter("mud_range", Vector2(mud_from, mud_to))
+		sm.set_shader_parameter("m_grain", meadow_tex[0])
+		sm.set_shader_parameter("m_patches", meadow_tex[1])
 		mi.material_override = sm
 		body.add_child(mi)
 
@@ -315,13 +327,8 @@ func _build_ground(visual: bool) -> void:
 	noise.seed = 11
 	noise.frequency = 0.012
 	noise.fractal_octaves = 4
-	var cnoise := FastNoiseLite.new()
-	cnoise.seed = 5
-	cnoise.frequency = 0.03
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var grass := Color(0.135, 0.2, 0.06)
-	var dry := Color(0.27, 0.255, 0.115)
 	var V: Array = []
 	var C: Array = []
 	for i in nx:
@@ -333,15 +340,10 @@ func _build_ground(visual: bool) -> void:
 			var d: float = near[i * nz + j]
 			var k := smoothstep(20.0, 60.0, d)
 			var y := -0.02 + k * (noise.get_noise_2d(x, z) * 0.5 + 0.5) * 9.0
-			if d < HALF_W + 9.0:
+			if d < HALF_W + 12.0:
 				y = minf(y, near_y[i * nz + j] - 0.06)   # bajo la pista; pegado al talud
 			vr.append(Vector3(x, y, z))
-			var pc := cnoise.get_noise_2d(x, z) * 0.5 + 0.5
-			var c := grass.lerp(dry, smoothstep(0.55, 0.85, pc) * 0.6).darkened(k * 0.12)
-			if d < 9.0:
-				c = c.lerp(Color(0.2, 0.125, 0.07), (1.0 - smoothstep(6.0, 9.0, d)) * 0.5)
-			c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
-			cr.append(c)
+			cr.append(ground_color(x, z, d))
 		V.append(vr)
 		C.append(cr)
 	for i in nx - 1:
@@ -353,8 +355,8 @@ func _build_ground(visual: bool) -> void:
 	mi.mesh = st.commit()
 	var gm := ShaderMaterial.new()
 	gm.shader = load("res://shaders/meadow.gdshader")
-	gm.set_shader_parameter("grain", noise_tex(0.09, 17, 256))
-	gm.set_shader_parameter("patches", noise_tex(0.015, 23, 256))
+	gm.set_shader_parameter("grain", meadow_tex[0])
+	gm.set_shader_parameter("patches", meadow_tex[1])
 	mi.material_override = gm
 	add_child(mi)
 	_near = near
@@ -537,24 +539,46 @@ func _surface_height(k: int, g: Vector3) -> float:
 	if absf(lat) <= HALF_W + 0.5:
 		return p.y - sin(bank) * lat - 1.2   # oculto bajo la pista: bien abajo (baches)
 	var edge := p.y - sin(bank) * signf(lat) * HALF_W
-	var out := maxf(edge, 0.0) * 1.4 + 0.6
-	return lerpf(edge, -0.05, clampf((absf(lat) - HALF_W) / out, 0.0, 1.0))
+	return shoulder_y(edge, (absf(lat) - HALF_W) / shoulder_w(edge))
+
+
+## Ancho (m) del talud que baja del borde de la pista al campo: más tendido cuanto más alto.
+static func shoulder_w(edge_y: float) -> float:
+	return maxf(edge_y, 0.0) * 1.9 + 1.6
+
+
+## Altura del talud a una fracción t (0 = borde, 1 = pie): redondeado arriba y abajo, como
+## la tierra asentada con los años.
+static func shoulder_y(edge_y: float, t: float) -> float:
+	return lerpf(edge_y, -0.05, smoothstep(0.0, 1.0, clampf(t, 0.0, 1.0)))
+
+
+## Color base del suelo (vértices): pasto con zonas secas y tierra que se derrama junto a la pista.
+func ground_color(x: float, z: float, d: float) -> Color:
+	d = minf(d, 60.0)   # la rejilla del suelo no mide más allá
+	var pc := _cnoise.get_noise_2d(x, z) * 0.5 + 0.5
+	var c := GRASS.lerp(DRY_GRASS, smoothstep(0.55, 0.85, pc) * 0.6).darkened(smoothstep(20.0, 60.0, d) * 0.12)
+	var spill := 1.0 - smoothstep(HALF_W + 0.5, HALF_W + 3.0 + pc * 3.5, d)
+	c = c.lerp(EDGE_DIRT, spill * 0.55)
+	c.a = smoothstep(45.0, 75.0, d)   # lejos de la pista: campos de cultivo
+	return c
 
 
 ## Malla visual fina de la pista: roderas en la trazada, cordones de tierra suelta junto a
 ## los bordes, berma más alta por fuera de las curvas y baches pequeños. La colisión usa la
-## malla gruesa (lisa); la diferencia es de pocos centímetros.
+## malla gruesa (lisa); la diferencia es de pocos centímetros. Los taludes bajan al campo con
+## un perfil redondeado; su color de vértice es el del prado (el sombreador hace crecer el
+## pasto por ellos) y UV2.x dice cuánto se ha bajado (0 en el borde, 1 al pie).
 func _visual_track_mesh(rights: Array[Vector3]) -> ArrayMesh:
 	var n := points.size()
 	var bumps := FastNoiseLite.new()
 	bumps.seed = 23
 	bumps.frequency = 0.25
 	var cols := 28
-	var dirt := Color(0.3, 0.21, 0.14)
-	var side := Color(0.27, 0.19, 0.13)
-	var mud := Color(0.24, 0.16, 0.09)
+	var slope_t: Array[float] = [0.1, 0.24, 0.42, 0.62, 0.82, 1.0]
 	var rows: Array = []
 	var colors: Array = []
+	var downs: Array = []
 	for i in n:
 		var p := points[i]
 		var right := rights[i]
@@ -562,20 +586,30 @@ func _visual_track_mesh(rights: Array[Vector3]) -> ArrayMesh:
 		var d := i * STEP
 		var wet := 1.0 if d >= mud_from and d <= mud_to else 1.0 - clampf(minf(absf(d - mud_from), absf(d - mud_to)) / 10.0, 0.0, 1.0)
 		var row: Array = []
-		var crow: Array = []
 		for c in cols + 1:
 			var lat := lerpf(-HALF_W, HALF_W, float(c) / cols)
 			row.append(p + right * lat + Vector3(0, -sin(bank) * lat + _relief(d, lat, bank, wet, bumps), 0))
-			var col := dirt.darkened(0.06 * smoothstep(3.5, 1.0, absf(lat))).lerp(side, smoothstep(HALF_W - 1.5, HALF_W, absf(lat)))
-			crow.append(col.lerp(mud, wet * 0.8))
-		var le: Vector3 = row[0]
-		var re: Vector3 = row[cols]
-		row.push_front(le - right * (maxf(le.y, 0.0) * 1.4 + 0.6) + Vector3(0, -le.y - 0.05, 0))
-		row.push_back(re + right * (maxf(re.y, 0.0) * 1.4 + 0.6) + Vector3(0, -re.y - 0.05, 0))
-		crow.push_front(side.lerp(mud, wet * 0.8))
-		crow.push_back(side.lerp(mud, wet * 0.8))
+		var down: Array = []
+		down.resize(row.size())
+		down.fill(0.0)
+		for s: float in [-1.0, 1.0]:
+			var edge: Vector3 = row[0] if s < 0.0 else row[cols]
+			var w := shoulder_w(edge.y)
+			for t in slope_t:
+				var v := edge + right * s * w * t
+				v.y = shoulder_y(edge.y, t) + bumps.get_noise_2d(d * 0.7, s * 40.0 + t * 9.0) * 0.07 * sin(PI * t)
+				if s < 0.0:
+					row.push_front(v)
+					down.push_front(t)
+				else:
+					row.push_back(v)
+					down.push_back(t)
+		var crow: Array = []
+		for v: Vector3 in row:
+			crow.append(ground_color(v.x, v.z, absf((v - p).dot(right))))
 		rows.append(row)
 		colors.append(crow)
+		downs.append(down)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in n:
@@ -587,11 +621,13 @@ func _visual_track_mesh(rights: Array[Vector3]) -> ArrayMesh:
 		for j in r0.size() - 1:
 			var vs: Array = [r0[j], r1[j], r1[j + 1], r0[j + 1]]
 			var cs: Array = [colors[i][j], colors[i1][j], colors[i1][j + 1], colors[i][j + 1]]
+			var ts: Array = [downs[i][j], downs[i1][j], downs[i1][j + 1], downs[i][j + 1]]
 			var ds := [d0, d1, d1, d0]
 			var ps := [points[i], points[i1], points[i1], points[i]]
 			var rs := [rights[i], rights[i1], rights[i1], rights[i]]
 			for q in [0, 2, 3, 0, 1, 2]:
 				st.set_color(cs[q])
+				st.set_uv2(Vector2(ts[q], 0.0))
 				var v: Vector3 = vs[q]
 				st.set_uv(Vector2((v - (ps[q] as Vector3)).dot(rs[q]), ds[q]))
 				st.add_vertex(v)
