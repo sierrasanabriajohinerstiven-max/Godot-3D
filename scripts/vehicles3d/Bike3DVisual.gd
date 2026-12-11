@@ -19,6 +19,8 @@ var _axle: Dictionary = {}
 var _wheel_f: Node3D
 var _wheel_r: Node3D
 var _tint: ShaderMaterial
+var _shift := Vector3.ZERO   ## Cuerpo del piloto: adelante, arriba, derecha (m).
+var _last_v := 0.0
 var _dirt: float = 0.15   ## 0 limpia, 1 llena de barro.
 var _dust: CPUParticles3D
 var _mud: CPUParticles3D
@@ -57,11 +59,10 @@ func setup(p_bike: Bike3D, data: VehicleData = null, _number: int = 7, tag: Stri
 	tint.shader = preload("res://shaders/bike_tint.gdshader")
 	tint.set_shader_parameter("tex", src.albedo_texture)
 	var col := data.color_primary
-	tint.set_shader_parameter("team_hsv", Vector3(col.h, clampf(col.s * 1.1, 0.0, 1.0), clampf(col.v * 1.15, 0.0, 1.3)))
+	tint.set_shader_parameter("team_hsv", Vector3(col.h, clampf(col.s * 1.1, 0.0, 1.0), col.v))
 	body.material_override = tint
 	var ab := body.get_aabb()
 	tint.set_shader_parameter("dirt_y", Vector2(ab.position.y, ab.position.y + ab.size.y * 0.5))
-	tint.set_shader_parameter("suit_y", Vector2(ab.position.y + ab.size.y * 0.52, ab.position.y + ab.size.y * 0.8))   # torso y brazos
 	tint.set_shader_parameter("splat", Circuit3D.noise_tex(0.12, number_seed(tag), 256))
 	_tint = tint
 	for n in ["Steer", "ForkLower", "WheelF", "Swingarm", "WheelR"]:
@@ -69,8 +70,8 @@ func setup(p_bike: Bike3D, data: VehicleData = null, _number: int = 7, tag: Stri
 	# Eje de cada rueda/basculante en el espacio local del hueso (el eje es z del modelo).
 	_wheel_f = _glb.find_child("Rueda_Delantera", true, false)
 	_wheel_r = _glb.find_child("Rueda_Trasera", true, false)
-	for w: MeshInstance3D in [_wheel_f, _wheel_r]:
-		_wheel_materials(w)
+	(_wheel_f as MeshInstance3D).mesh = BikeWheel3D.mesh(false)
+	(_wheel_r as MeshInstance3D).mesh = BikeWheel3D.mesh(true)
 	for n in ["Swingarm"]:
 		_axle[n] = (_skel.get_bone_global_rest(_bones[n]).basis.inverse() * Vector3.BACK).normalized()
 	var tracks := TireTracks3D.new()
@@ -98,6 +99,7 @@ func _process(delta: float) -> void:
 	# hueso con otro eje volteaba la llanta y se veía de frente como un disco negro.
 	_wheel_f.rotation.z = -bike.wheel_spin_f
 	_wheel_r.rotation.z = -bike.wheel_spin_r
+	_body_language(delta)
 	# Polvo de la rueda trasera (nube suave que se queda flotando) y, en el barro, salpicaduras
 	# pesadas en "cola de gallo". Más intensos cuanto más rápido; al aterrizar, una nube extra.
 	var v := bike.linear_velocity.length()
@@ -120,6 +122,23 @@ func _process(delta: float) -> void:
 	if riding:
 		_dirt = minf(_dirt + v * delta * (0.004 if in_mud else 0.0002), 1.0)
 		_tint.set_shader_parameter("dirt", _dirt)
+
+
+## El piloto acompaña a la moto: se cuelga hacia dentro en las curvas, se echa atrás al acelerar
+## y adelante al frenar, encaja los golpes y en el aire se levanta o se tira según la pirueta.
+func _body_language(delta: float) -> void:
+	var v := bike.speed()
+	var acc := clampf((v - _last_v) / maxf(delta, 0.001) / 9.0, -1.0, 1.0)
+	_last_v = v
+	var want := Vector3(-acc * 0.05, 0.0, clampf(bike.lean_angle, -0.8, 0.8) * 0.1)
+	if bike.grounded_f or bike.grounded_r:
+		want.y = 0.03 - maxf(bike.compression_f, bike.compression_r) * 0.09
+	else:
+		want = Vector3(-0.07 - bike.rider_lean * 0.06, 0.06, -bike.steer_input * 0.07)
+		if bike.trick_input:
+			want.y = -0.06 if bike.rider_lean > 0.3 else 0.02
+	_shift = _shift.lerp(want, 1.0 - exp(-9.0 * delta))
+	_tint.set_shader_parameter("rider_shift", _shift)
 
 
 func _pose_rot(bone: String, q: Quaternion) -> void:
@@ -192,26 +211,3 @@ static func _make_mud() -> CPUParticles3D:
 
 static func number_seed(tag: String) -> int:
 	return 5 + tag.hash() % 97
-
-
-## Materiales realistas de las ruedas: llanta y radios de aluminio, buje y disco de acero,
-## neumático de goma mate con polvo.
-static func _wheel_materials(w: MeshInstance3D) -> void:
-	for s in w.mesh.get_surface_count():
-		var src := w.mesh.surface_get_material(s) as StandardMaterial3D
-		if src == null:
-			continue
-		var m := src.duplicate() as StandardMaterial3D
-		match src.resource_name:
-			"Rueda_Goma":
-				m.albedo_color = Color(0.13, 0.12, 0.11)
-				m.metallic = 0.0
-				m.roughness = 0.93
-			"Rueda_Llanta", "Rueda_Radios":
-				m.albedo_color = Color(0.78, 0.79, 0.8)
-				m.metallic = 0.95
-				m.roughness = 0.3
-			_:
-				m.metallic = 0.9
-				m.roughness = 0.38
-		w.set_surface_override_material(s, m)
