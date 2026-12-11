@@ -366,18 +366,33 @@ static func _shell_card(st: SurfaceTool, rng: RandomNumberGenerator, c: Vector3,
 static func grass_mesh() -> ArrayMesh:
 	if _cache.has("grass_m"):
 		return _cache["grass_m"]
+	# Seis tarjetas a ángulos y alturas distintas; cada una se dobla hacia fuera en dos tramos,
+	# como las briznas que se abren con el peso de la punta.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for k in 4:
-		var a := PI * k / 4.0 + 0.3
-		var r := Vector3(cos(a), 0, sin(a)) * 0.26
-		var bend := Vector3(-sin(a), 0, cos(a)) * 0.06 * (1.0 if k % 2 == 0 else -1.0)
-		var v := [-r, r, r * 1.6 + bend + Vector3.UP * 0.5, -r * 1.6 + bend + Vector3.UP * 0.5]
-		var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
-		for q in [0, 1, 2, 0, 2, 3]:
-			st.set_normal(Vector3.UP)     # se ilumina como el suelo: sin cortes visibles
-			st.set_uv(uv[q])
-			st.add_vertex(v[q])
+	for k in 6:
+		var a := PI * k / 6.0 + rng.randf_range(-0.25, 0.25)
+		var dir := Vector3(cos(a), 0, sin(a))
+		var lean := dir.cross(Vector3.UP) * rng.randf_range(-1.0, 1.0)
+		var hw := 0.26 * rng.randf_range(0.8, 1.15)
+		var h := 0.5 * rng.randf_range(0.7, 1.2)
+		var off := Vector3(rng.randf_range(-0.06, 0.06), 0, rng.randf_range(-0.06, 0.06))
+		var rows: Array = []
+		for t: float in [0.0, 0.55, 1.0]:
+			var c := off + Vector3.UP * h * t + lean * h * 0.3 * t * t
+			var ww := hw * (1.0 + 0.6 * t)
+			rows.append([c - dir * ww, c + dir * ww, 1.0 - t])
+		for r in 2:
+			var lo: Array = rows[r]
+			var hi: Array = rows[r + 1]
+			var v := [lo[0], lo[1], hi[1], hi[0]]
+			var uv := [Vector2(0, lo[2]), Vector2(1, lo[2]), Vector2(1, hi[2]), Vector2(0, hi[2])]
+			for q in [0, 1, 2, 0, 2, 3]:
+				st.set_normal(Vector3.UP)     # se ilumina como el suelo: sin cortes visibles
+				st.set_uv(uv[q])
+				st.add_vertex(v[q])
 	var mesh := st.commit()
 	var m := foliage_material(grass_texture(), 0.3).duplicate() as ShaderMaterial
 	m.set_shader_parameter("wind_strength", 0.12)
@@ -386,6 +401,58 @@ static func grass_mesh() -> ArrayMesh:
 	mesh.surface_set_material(0, m)
 	_cache["grass_m"] = mesh
 	return mesh
+
+
+## Césped corto: tres tarjetas bajas cruzadas que, repetidas muy juntas cerca de la pista, dan
+## al prado volumen de hierba de verdad; se desvanecen a pocos metros y el suelo sigue solo.
+static func turf_mesh() -> ArrayMesh:
+	if _cache.has("turf_m"):
+		return _cache["turf_m"]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for k in 3:
+		var a := PI * k / 3.0 + 0.2
+		var r := Vector3(cos(a), 0, sin(a)) * 0.28
+		var v := [-r, r, r * 1.1 + Vector3.UP * 0.2, -r * 1.1 + Vector3.UP * 0.2]
+		var uv := [Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0)]
+		for q in [0, 1, 2, 0, 2, 3]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(uv[q])
+			st.add_vertex(v[q])
+	var mesh := st.commit()
+	var m := foliage_material(turf_texture(), 0.3).duplicate() as ShaderMaterial
+	m.set_shader_parameter("wind_strength", 0.05)
+	m.set_shader_parameter("fade_dist", 30.0)
+	m.set_shader_parameter("mip_boost", 0.2)
+	mesh.surface_set_material(0, m)
+	_cache["turf_m"] = mesh
+	return mesh
+
+
+static func turf_texture() -> Texture2D:
+	return _tex("turf", func() -> Image:
+		# Briznas finas y sueltas de alturas muy distintas (entre ellas se ve el suelo), más ralas
+		# hacia los bordes de la tarjeta para que no se note su forma; puntas claras o secas.
+		var w := 256
+		var h := 128
+		var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+		img.fill(Color(0.18, 0.26, 0.08, 0.0))
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 9
+		for b in 95:
+			var x0 := w * 0.5 + clampf(rng.randfn(0.0, 0.22), -0.46, 0.46) * w   # ralo hacia los bordes
+			var bh := h * pow(rng.randf(), 0.8) * (1.0 - absf(x0 / w - 0.5) * 0.9)
+			var lean := rng.randf_range(-20.0, 20.0)
+			var bw := rng.randf_range(1.0, 2.2)
+			var green := Color(0.16, 0.26, 0.06).lerp(Color(0.31, 0.4, 0.12), rng.randf())
+			var tip := Color(0.52, 0.48, 0.26) if rng.randf() < 0.15 else green.lightened(0.18)
+			for i in int(bh):
+				var t := i / bh
+				var ww := bw * (1.0 - t * 0.85)
+				var k := green.lerp(tip, smoothstep(0.5, 1.0, t)) * lerpf(0.72, 1.05, sqrt(t))
+				for dx in range(int(-ww), int(ww) + 1):
+					img.set_pixel(clampi(int(x0 + lean * t * t) + dx, 0, w - 1), h - 1 - i, Color(k.r, k.g, k.b, 1.0))
+		return img)
 
 
 ## Flores silvestres y hierbas altas: tallos finos con flores pequeñas (amarillas, blancas,

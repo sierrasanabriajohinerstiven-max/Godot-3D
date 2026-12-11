@@ -262,6 +262,7 @@ func _grass() -> void:
 	# Un prado real no es un mar de matas sueltas: el pasto alto queda al pie de la cerca (donde
 	# no pasa la segadora) y en algunos manchones; el resto es campo abierto.
 	var mesh := Foliage3D.grass_mesh()
+	var turf_m := Foliage3D.turf_mesh()
 	var chunk := 60.0
 	var d := 0.0
 	while d < circuit.length:
@@ -311,15 +312,62 @@ func _grass() -> void:
 			if _rng.randf() < 0.18:
 				fl.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3.ONE * _rng.randf_range(0.7, 1.3)), p + Vector3(_rng.randf_range(-0.4, 0.4), 0, _rng.randf_range(-0.4, 0.4))))
 				fc.append(Color(0.5, 0.5, 0.5))
+		# Césped corto en la franja que más se ve desde la pista, con el tono del prado debajo
+		# (también sus zonas secas).
+		var turf: Array[Transform3D] = []
+		var tc: Array[Color] = []
+		for k in 2600:
+			var dd := d + _rng.randf() * chunk
+			var xf := circuit.transform_at(dd)
+			var lat := Circuit3D.HALF_W + 2.4 + pow(_rng.randf(), 1.8) * 16.0   # se aclara hacia el campo
+			var q := xf.origin + xf.basis.x * lat * (-1.0 if k % 2 == 0 else 1.0)
+			if circuit.near_track(q.x, q.z) < Circuit3D.HALF_W + 1.0:
+				continue
+			var i := circuit._index_at(dd)
+			var sh := circuit._surface_height(i, q)
+			var gy := circuit.ground_y(q.x, q.z)
+			q.y = (sh if sh > gy + 0.1 else gy) - 0.02
+			var gc := circuit.ground_color(q.x, q.z, lat)
+			var s := _rng.randf_range(0.8, 1.3)
+			turf.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.7, 1.3), s)), q))
+			tc.append(Color(gc.r / 0.135, gc.g / 0.2, gc.b / 0.06) * 0.52)
+		_mm(turf_m, turf, tc, null, false, 40.0)
 		_mm(mesh, xfs, cols, null, false, 60.0)
 		_mm(Foliage3D.flower_mesh(), fl, fc, null, false, 45.0)
 		d += chunk
+	_road_grass(mesh)
+
+
+## Matas en la orilla de la carretera y de los caminos, donde no llega la segadora ni las ruedas.
+func _road_grass(mesh: Mesh) -> void:
+	var paths: Array = [[roads.ring, Roads3D.ROAD_HALF + Roads3D.SHOULDER]]
+	for l in roads.lanes:
+		paths.append([l, 1.9])
+	for pw: Array in paths:
+		var path: PackedVector3Array = pw[0]
+		var w: float = pw[1]
+		for start in range(0, path.size() - 1, 30):
+			var xfs: Array[Transform3D] = []
+			var cols: Array[Color] = []
+			for i in range(start, mini(start + 30, path.size() - 1)):
+				if _rng.randf() < 0.35 or (path != roads.ring and i < 4):   # junto a la casa no
+					continue
+				var t := (path[i + 1] - path[i]).normalized()
+				var right := t.cross(Vector3.UP).normalized()
+				var side := -1.0 if _rng.randf() < 0.5 else 1.0
+				for j in _rng.randi_range(1, 3):
+					var q := path[i] + right * side * (w + _rng.randf_range(-0.2, 1.4)) + t * _rng.randf_range(0.0, 2.0)
+					q.y = circuit.ground_y(q.x, q.z) - 0.02
+					var s := _rng.randf_range(0.5, 1.1)
+					xfs.append(Transform3D(Basis(Vector3.UP, _rng.randf() * TAU).scaled(Vector3(s, s * _rng.randf_range(0.8, 1.3), s)), q))
+					cols.append(_meadow_tint())
+			_mm(mesh, xfs, cols, null, false, 60.0)
 
 
 ## Tinte de las matas: claro y amarillento, del color del prado, para que no se vean como
 ## manchas oscuras sobre el césped.
 func _meadow_tint() -> Color:
-	return Color(0.74, 0.74, 0.6).lerp(Color(0.86, 0.78, 0.52), _rng.randf())
+	return Color(0.6, 0.62, 0.5).lerp(Color(0.74, 0.68, 0.46), _rng.randf())
 
 
 func _rocks() -> void:
