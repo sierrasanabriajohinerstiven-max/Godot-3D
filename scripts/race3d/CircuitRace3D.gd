@@ -131,6 +131,7 @@ func _build_view() -> void:
 		hud = Hud3D.new()
 		add_child(hud)
 		hud.set_track(circuit.points)
+		hud.bind_tricks(player.tricks)
 
 
 ## Arranca la carrera (al acabar la cuenta atrás).
@@ -172,7 +173,7 @@ func _process(delta: float) -> void:
 	elif tracker.race_time < 1.0:
 		hud.show_center("¡YA!")
 	elif me.finished:
-		hud.show_center("META", "%dº lugar · %s" % [me.position, Hud3D.fmt(me.time)])
+		hud.show_center("META", "%dº lugar · %s · %d pts de piruetas" % [me.position, Hud3D.fmt(me.time), hud.trick_points()])
 		if not _results_shown and (tracker.all_finished() or tracker.race_time > float(me.time) + 20.0):
 			_results_shown = true
 			var res: Array = []

@@ -24,6 +24,9 @@ var _list: VBoxContainer
 var _center: Label
 var _sub: Label
 var _help: Label
+var _trick: Label
+var _trick_pts: Label
+var _tricks: BikeTricks3D
 var _results: PanelContainer
 var _results_box: VBoxContainer
 var _track2d := PackedVector2Array()
@@ -70,6 +73,8 @@ func _ready() -> void:
 	info.add_child(_time)
 	_best = _lbl("", 17, DIM)
 	info.add_child(_best)
+	_trick_pts = _lbl("", 17, Color(1.0, 0.62, 0.2))
+	info.add_child(_trick_pts)
 	# Tabla de pilotos.
 	var lp := _panel(Vector2(18, 180), Vector2(240, 0))
 	_list = VBoxContainer.new()
@@ -109,9 +114,19 @@ func _ready() -> void:
 	_sub.add_theme_color_override("font_outline_color", Color.BLACK)
 	_sub.add_theme_constant_override("outline_size", 8)
 	_root.add_child(_sub)
-	_help = _lbl("W/S gas y freno · A/D dirección · Q/E peso · Espacio derrape · Shift/Ctrl marchas · Ratón der. o I/J/K/L cámara · C distancia · R reaparecer · Esc salir", 15, DIM)
+	_trick = _lbl("", 44, WHITE)
+	_trick.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_trick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_trick.size = Vector2(1000, 60)
+	_trick.position = Vector2(-500, 96)
+	_trick.pivot_offset = Vector2(500, 30)
+	_trick.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_trick.add_theme_constant_override("outline_size", 10)
+	_trick.modulate.a = 0.0
+	_root.add_child(_trick)
+	_help = _lbl("W/S gas y freno · A/D dirección · Q/E peso · Espacio derrape · Shift/Ctrl marchas · R reaparecer · Esc salir\nEn el aire mantén F: con A/D whip, con Q mortal, con E giro 360 · Ratón derecho o I/J/K/L cámara · C distancia", 15, DIM)
 	_help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_help.position = Vector2(18, -34)
+	_help.position = Vector2(18, -54)
 	_root.add_child(_help)
 	# Resultados.
 	_results = PanelContainer.new()
@@ -277,6 +292,29 @@ func show_center(text: String, sub: String = "") -> void:
 		_center_scale = 1.5
 	_center.text = text
 	_sub.text = sub
+
+
+func bind_tricks(t: BikeTricks3D) -> void:
+	_tricks = t
+	t.landed.connect(func(label: String, points: int) -> void:
+		_trick_pts.text = "PIRUETAS  %d" % t.total
+		_show_trick("%s   +%d" % [label, points], Color(1.0, 0.78, 0.35)))
+	t.failed.connect(func() -> void: _show_trick("PIRUETA FALLIDA", Color(1.0, 0.35, 0.3)))
+
+
+func trick_points() -> int:
+	return _tricks.total if _tricks else 0
+
+
+func _show_trick(text: String, color: Color) -> void:
+	_trick.text = text
+	_trick.add_theme_color_override("font_color", color)
+	_trick.scale = Vector2.ONE * 1.35
+	_trick.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_property(_trick, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_interval(1.5)
+	tw.tween_property(_trick, "modulate:a", 0.0, 0.4)
 
 
 func show_results(title: String, rows: Array) -> void:

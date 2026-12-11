@@ -11,6 +11,9 @@ signal respawned
 
 enum State { RIDING, CRASHED }
 
+const TRICK_RATE := 7.2      ## rad/s de mortal o giro.
+const TRICK_WHIP := 1.15     ## rad que se tumba la moto en un whip.
+
 @export var tuning: BikeTuning3D
 
 # Mandos (0..1, dirección y peso −1..1). Los rellena el jugador o un piloto automático.
@@ -21,6 +24,7 @@ var reverse_input: float = 0.0   ## 0..1: marcha atrás (S con la moto casi para
 var _rev_hold: float = 0.0
 var steer_input: float = 0.0
 var rider_lean: float = 0.0          ## +1 = peso atrás (levantar), −1 = adelante.
+var trick_input: bool = false       ## Botón de piruetas: en el aire gira la moto a voluntad.
 var player_controlled: bool = true
 var manual_gears: bool = false    ## Se activa al usar Shift / Ctrl (o RB / LB).
 var surface_grip: float = 1.0      ## Multiplica el agarre (lodo < 1).
@@ -117,6 +121,7 @@ func speed_kmh() -> float:
 func _physics_process(delta: float) -> void:
 	if player_controlled:
 		_read_player_input()
+	tricks.update(self, delta)
 	if state == State.CRASHED:
 		_crash_timer -= delta
 		if _crash_timer <= 0.0:
@@ -127,6 +132,7 @@ func _read_player_input() -> void:
 	if state != State.RIDING:
 		throttle = 0.0
 		reverse_input = 0.0
+		trick_input = false
 		return
 	throttle = Input.get_action_strength(InputConfig.ACCELERATE)
 	var b := Input.get_action_strength(InputConfig.BRAKE)
@@ -138,6 +144,7 @@ func _read_player_input() -> void:
 	steer_input = clampf(s3 if absf(s3) >= absf(s2) else s2, -1.0, 1.0)
 	# Peso del piloto: Q/E o stick izquierdo arriba/abajo.
 	rider_lean = clampf(Input.get_action_strength(InputConfig.LEAN3D_BACK) - Input.get_action_strength(InputConfig.LEAN3D_FORWARD), -1.0, 1.0)
+	trick_input = Input.is_action_pressed(InputConfig.TRICK)
 	# Freno trasero aparte (derrapes): Espacio o B.
 	brake_r = maxf(b * 0.6, Input.get_action_strength(InputConfig.BRAKE_REAR))
 	# Marcha atrás: manteniendo el freno con la moto parada (sin acelerar), empieza a retroceder
@@ -200,6 +207,8 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 	var torque_curve := (0.55 + 0.45 * sin(clampf(rpm, 0.0, 1.0) * PI * 0.85)) * (1.0 - smoothstep(0.98, 1.08, rpm))
 	var gear_mult := t.gear_top[0] / t.gear_top[gear]
 	var drive := t.drive_force * torque_curve * pow(gear_mult, 0.75) * _throttle_s
+	if tricks.boost > 0.0:
+		drive *= 1.3   # impulso por caer bien una pirueta
 	if _shift_timer > 0.0:
 		drive *= 0.15
 	if v_fwd < -0.5 and thr > 0.0:
@@ -321,9 +330,13 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			# Además el piloto se inclina con el manillar para iniciar la curva (contramanillar simplificado).
 			target_lean += steer_input * clampf(absf(v_fwd) / 8.0, 0.0, 1.0) * 0.12
 			target_lean = clampf(target_lean, -t.max_lean, t.max_lean)
+		elif trick_input and absf(rider_lean) < 0.3:
+			target_lean = steer_input * TRICK_WHIP
 		var err := target_lean - lean_angle
 		var k_bal := t.balance_k if on_ground else t.balance_k * 0.8
 		# Momento alrededor del eje adelante: positivo inclina a la derecha.
+		if not on_ground and up.y < 0.35:
+			k_bal = 0.0   # boca abajo (mortal): el alabeo no tiene sentido hasta completar la vuelta
 		var tq := (err * k_bal - roll_rate * t.balance_d) * t.inertia.z
 		st.apply_torque(fwd * tq)
 		# Manejo arcade: la dirección pide un ritmo de giro claro y la moto lo sigue (mucha maniobra),
@@ -339,20 +352,13 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 				# Marcha atrás estable (una moto empujada hacia atrás tiende a cruzarse).
 				st.apply_torque(Vector3.UP * (steer_input * 0.8 - yaw_rate) * t.arcade_turn * 3.0 * t.inertia.y)
 				st.apply_central_force(-right * v_side * mass * t.arcade_grip * 2.0)
-		# Mantener rumbo con la dirección también en el aire (pequeño giro de cadera).
-		if not on_ground:
-			st.apply_torque(Vector3.UP * (-steer_input * 1.2 - yaw_rate * 0.8) * t.inertia.y)
-		# Peso del piloto: cabeceo hacia atrás (+) o adelante (−) alrededor del eje derecho.
-		var pitch_acc := t.rider_pitch_air if not on_ground else t.rider_pitch_ground
-		if not on_ground or (grounded_r != grounded_f) or absf(rider_lean) > 0.0:
-			st.apply_torque(right * rider_lean * pitch_acc * t.inertia.x)
-		if not on_ground:
-			st.apply_torque(-right * w.dot(right) * 0.6 * t.inertia.x)   # el aire amortigua el giro
-			# El efecto giroscópico de las ruedas y el cuerpo del piloto tienden a alinear la moto
-			# con la trayectoria: sin esto, al salir de una mesa la moto clava el morro.
-			if v.length() > 4.0 and absf(rider_lean) < 0.1:
-				var align := fwd.cross(v.normalized()).dot(right)
-				st.apply_torque(right * align * 9.0 * t.inertia.x)
+		if on_ground:
+			if grounded_r != grounded_f or absf(rider_lean) > 0.0:
+				st.apply_torque(right * rider_lean * t.rider_pitch_ground * t.inertia.x)
+		elif trick_input:
+			_trick_torque(st, right, fwd, w, v, yaw_rate)
+		else:
+			_air_torque(st, right, fwd, w, v, yaw_rate)
 
 	# Saltos y aterrizajes.
 	if on_ground:
@@ -373,6 +379,48 @@ func _integrate_forces(st: PhysicsDirectBodyState3D) -> void:
 			_crash("se volcó")
 	else:
 		_tilt_timer = 0.0
+
+
+## Vuelo normal: la dirección corrige el rumbo, Q/E el cabeceo, y la moto tiende a alinearse con
+## la trayectoria para caer de pie (efecto giroscópico de las ruedas y cuerpo del piloto).
+func _air_torque(st: PhysicsDirectBodyState3D, right: Vector3, fwd: Vector3, w: Vector3, v: Vector3, yaw_rate: float) -> void:
+	var t := tuning
+	var yaw_acc := -steer_input * 1.2 - yaw_rate * 0.8
+	var flat_f := Vector3(fwd.x, 0, fwd.z)
+	var flat_v := Vector3(v.x, 0, v.z)
+	if flat_f.length() > 0.3 and flat_v.length() > 4.0:
+		var off := flat_f.signed_angle_to(flat_v, Vector3.UP)
+		if absf(off) > 0.3:   # viene de un whip o un giro: endereza hacia donde vuela
+			yaw_acc = clampf(off, -1.2, 1.2) * 26.0 - yaw_rate * 6.0
+	st.apply_torque(Vector3.UP * yaw_acc * t.inertia.y)
+	st.apply_torque(right * rider_lean * t.rider_pitch_air * t.inertia.x)
+	st.apply_torque(-right * w.dot(right) * 0.6 * t.inertia.x)
+	if v.length() > 4.0 and absf(rider_lean) < 0.1:
+		var align := fwd.cross(v.normalized()).dot(right)
+		st.apply_torque(right * align * 9.0 * t.inertia.x)
+		if absf(w.dot(right)) > 2.0 and fwd.dot(v.normalized()) > 0.5:
+			st.apply_torque(-right * w.dot(right) * 7.0 * t.inertia.x)   # frena el mortal al quedar de frente
+
+
+## Piruetas (botón de truco en el aire): Q mortal atrás, E giro de 360° (hacia A o D) y A/D solos,
+## whip; el alabeo del whip lo lleva el equilibrio y aquí se cruza la moto respecto a la trayectoria.
+func _trick_torque(st: PhysicsDirectBodyState3D, right: Vector3, fwd: Vector3, w: Vector3, v: Vector3, yaw_rate: float) -> void:
+	var t := tuning
+	if rider_lean > 0.3:
+		st.apply_torque(right * (rider_lean * TRICK_RATE - w.dot(right)) * 9.0 * t.inertia.x)
+		st.apply_torque(Vector3.UP * -yaw_rate * 4.0 * t.inertia.y)
+		return
+	if rider_lean < -0.3:
+		var dir := -signf(steer_input) if absf(steer_input) > 0.2 else 1.0
+		st.apply_torque(Vector3.UP * (-rider_lean * dir * TRICK_RATE - yaw_rate) * 9.0 * t.inertia.y)
+		st.apply_torque(-right * w.dot(right) * 4.0 * t.inertia.x)
+		return
+	var flat_f := Vector3(fwd.x, 0, fwd.z)
+	var flat_v := Vector3(v.x, 0, v.z)
+	if flat_f.length() > 0.3 and flat_v.length() > 2.0:
+		var off := flat_v.signed_angle_to(flat_f, Vector3.UP)
+		st.apply_torque(Vector3.UP * ((-steer_input * 0.6 - off) * 30.0 - yaw_rate * 7.0) * t.inertia.y)
+	st.apply_torque(-right * w.dot(right) * 2.0 * t.inertia.x)
 
 
 ## Choques jugables (estilo arcade). Contra la valla: se quita la velocidad que va hacia ella,
@@ -482,12 +530,14 @@ func respawn() -> void:
 	air_time = 0.0
 	_tilt_timer = 0.0
 	_fall_v = 0.0
+	tricks.cancel()
 	# Se aplica dentro del paso de física: fuera de él, el estado del cuerpo pisaría la orientación.
 	_pending_respawn = true
 	respawned.emit()
 
 
 var _pending_respawn: bool = false
+var tricks := BikeTricks3D.new()
 var _once_xf: Variant = null   ## Reaparición puntual (sin cambiar el punto de reaparición).
 
 

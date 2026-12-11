@@ -20,6 +20,7 @@ const LEAN3D_FORWARD := &"lean3d_forward"
 const BRAKE_REAR := &"brake_rear"
 const SHIFT_UP := &"shift_up"
 const SHIFT_DOWN := &"shift_down"
+const TRICK := &"trick"
 const CAM_LEFT := &"cam_left"
 const CAM_RIGHT := &"cam_right"
 const CAM_UP := &"cam_up"
@@ -47,6 +48,7 @@ static func register_defaults() -> void:
 	_bind(BRAKE_REAR, [KEY_SPACE], [JOY_BUTTON_B], [])
 	_bind(SHIFT_UP, [KEY_SHIFT], [JOY_BUTTON_RIGHT_SHOULDER], [])
 	_bind(SHIFT_DOWN, [KEY_CTRL], [JOY_BUTTON_LEFT_SHOULDER], [])
+	_bind(TRICK, [KEY_F], [JOY_BUTTON_Y], [])
 	_bind(CAM_LEFT, [KEY_J], [], [[JOY_AXIS_RIGHT_X, -1.0]])
 	_bind(CAM_RIGHT, [KEY_L], [], [[JOY_AXIS_RIGHT_X, 1.0]])
 	_bind(CAM_UP, [KEY_I], [], [[JOY_AXIS_RIGHT_Y, -1.0]])

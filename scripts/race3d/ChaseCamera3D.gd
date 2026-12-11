@@ -64,7 +64,7 @@ func _process(delta: float) -> void:
 	var fwd := -xf.basis.z
 	var flat_f := Vector3(fwd.x, 0, fwd.z)
 	# Rumbo a seguir: la velocidad si se mueve, si no hacia donde mira la moto.
-	var heading := flat_v if flat_v.length() > 3.0 and flat_v.dot(flat_f) > 0.0 else flat_f
+	var heading := flat_v if flat_v.length() > 3.0 and (flat_v.dot(flat_f) > 0.0 or target.air_time > 0.1) else flat_f
 	if heading.length() > 0.05:
 		var want := atan2(-heading.x, -heading.z)
 		_yaw = want if not _ready_once else lerp_angle(_yaw, want, 1.0 - exp(-3.5 * delta))
@@ -109,7 +109,7 @@ func _process(delta: float) -> void:
 		rotate_object_local(Vector3.RIGHT, (sin(tms * 0.071) + sin(tms * 0.113)) * fast * 0.0025)
 		rotate_object_local(Vector3.FORWARD, sin(tms * 0.089) * fast * 0.002)
 	# Inclinación leve con la moto y más campo de visión con la velocidad.
-	rotate_object_local(Vector3.FORWARD, -target.lean_angle * 0.12)
+	rotate_object_local(Vector3.FORWARD, -clampf(target.lean_angle, -0.8, 0.8) * 0.12 * (1.0 - _air))
 	fov = lerpf(fov, 66.0 + fast * 26.0, 1.0 - exp(-2.5 * delta))
 
 
