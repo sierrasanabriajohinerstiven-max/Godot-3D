@@ -76,10 +76,24 @@ func _mm(mesh: Mesh, xfs: Array[Transform3D], cols: Array[Color], mat: Material,
 			mi.visibility_range_end_margin = 10.0
 			mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED   # el difuminado con tramado se veía rayado
 		add_child(mi)
+		var proxy: Mesh = mesh.get_meta("shadow") if mesh.has_meta("shadow") else null
+		if proxy != null and mi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			# La sombra la proyecta una forma sencilla de la copa, no las hojas.
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var smm := MultiMesh.new()
+			smm.transform_format = MultiMesh.TRANSFORM_3D
+			smm.use_colors = mm.use_colors
+			smm.instance_count = mm.instance_count
+			smm.buffer = mm.buffer
+			smm.mesh = proxy
+			var sh := MultiMeshInstance3D.new()
+			sh.multimesh = smm
+			sh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
+			add_child(sh)
 
 func _environment() -> void:
 	# Iluminación realista: cielo con atmósfera y nubes, sol de media tarde (sombras largas),
-	# tonemapping fílmico AgX, oclusión ambiental (SSAO), luz rebotada (SSIL) y una niebla
+	# tonemapping fílmico, oclusión ambiental (SSAO), reflejos en los charcos (SSR) y una niebla
 	# atmosférica que azula lo lejano. Lo que el renderer no soporta (web/móvil) se ignora solo.
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky_real.gdshader")
@@ -102,16 +116,14 @@ func _environment() -> void:
 	var high := not low_quality()
 	env.ssao_enabled = high
 	env.ssr_enabled = high   # los charcos reflejan motos, árboles y cielo
-	env.ssr_max_steps = 48
+	env.ssr_max_steps = 32
 	env.ssr_fade_in = 0.1
 	env.ssr_fade_out = 2.0
 	env.ssao_radius = 1.2
 	env.ssao_intensity = 1.6
 	env.ssao_power = 1.6
 	env.ssao_detail = 0.6
-	env.ssil_enabled = high
-	env.ssil_radius = 4.0
-	env.ssil_intensity = 0.8
+	# Sin SSIL ni desenfoque lejano: juntos costaban más de 3 ms por imagen a 1080p y casi no se notan.
 	env.glow_enabled = true
 	env.glow_intensity = 0.4
 	env.glow_bloom = 0.0
@@ -126,14 +138,6 @@ func _environment() -> void:
 	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
-	if high:
-		# Lente: un leve desenfoque muy lejos (montañas), como una cámara real.
-		var cam := CameraAttributesPractical.new()
-		cam.dof_blur_far_enabled = true
-		cam.dof_blur_far_distance = 260.0
-		cam.dof_blur_far_transition = 220.0
-		cam.dof_blur_amount = 0.04
-		we.camera_attributes = cam
 	add_child(we)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-34.0, -35.0, 0.0)

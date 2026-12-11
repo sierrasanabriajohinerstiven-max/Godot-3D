@@ -277,6 +277,10 @@ func _options() -> void:
 	_option_row(box, quality)
 	_option_row(box, _toggle("Pantalla completa", DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN, func(on: bool) -> void:
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)))
+	# Fotogramas estables: en pantallas rápidas limita a la mitad del refresco si el equipo no llega.
+	_option_row(box, _toggle("Fotogramas estables", bool(s.get("stable_fps", true)), func(on: bool) -> void:
+		s["stable_fps"] = on
+		SaveManager.commit()))
 	var row := HBoxContainer.new()
 	row.custom_minimum_size = Vector2(440, 58)
 	var name_l := MotoUI.label("Volumen", 22, Color(1, 1, 1, 0.85))

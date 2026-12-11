@@ -105,7 +105,7 @@ func _process(delta: float) -> void:
 	var v := bike.linear_velocity.length()
 	var riding := bike.grounded_r and bike.state == Bike3D.State.RIDING
 	var in_mud := bike.surface_grip < 0.9
-	var rear_p := bike.global_transform * Vector3(0, 0.1, 0.78)
+	var rear_p := global_transform * Vector3(0, 0.1, 0.78)
 	var back := -bike.linear_velocity.normalized() if v > 0.5 else bike.global_basis.z
 	_dust.emitting = riding and not in_mud and v > 6.0
 	_dust.global_position = rear_p

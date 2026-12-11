@@ -222,6 +222,7 @@ static func broadleaf_mesh(seed_v: int, detailed: bool = true) -> ArrayMesh:
 	leaves.commit(mesh)
 	mesh.surface_set_material(0, bark_material())
 	mesh.surface_set_material(1, foliage_material(leafy_twig_texture(), 0.45))
+	mesh.set_meta("shadow", _shadow([_blob(crown_c, crown_r * 0.82), _post(Vector3.ZERO, crown_c, trunk_r)]))
 	_cache[key] = mesh
 	return mesh
 
@@ -268,6 +269,7 @@ static func pine_mesh(seed_v: int) -> ArrayMesh:
 	nd.commit(mesh)
 	mesh.surface_set_material(0, bark_material())
 	mesh.surface_set_material(1, foliage_material(needle_texture(), 0.2))
+	mesh.set_meta("shadow", _shadow([_cone(y0, h, base_r * 0.85), _post(Vector3.ZERO, Vector3(0, y0, 0), 0.26)]))
 	_cache[key] = mesh
 	return mesh
 
@@ -339,6 +341,10 @@ static func bush_mesh(kind: int, seed_v: int) -> ArrayMesh:
 	mesh.surface_set_material(0, foliage_material(leafy_twig_texture(), 0.45))
 	wood.commit(mesh)
 	mesh.surface_set_material(1, bark_material())
+	var blob := _blob(Vector3(0, 1.35, 0), Vector3(0.8, 0.9, 0.8))
+	if kind != 2:
+		blob = _blob(Vector3(0, 0.3, 0), Vector3(1.3, 0.38, 1.3)) if kind == 1 else _blob(Vector3(0, 0.6, 0), Vector3(0.95, 0.72, 0.95))
+	mesh.set_meta("shadow", _shadow([blob]))
 	_cache[key] = mesh
 	return mesh
 
@@ -578,3 +584,42 @@ static func _leafy_crown(st: SurfaceTool, bark: SurfaceTool, rng: RandomNumberGe
 		right = right.rotated(out, rng.randf_range(-0.8, 0.8)) * s
 		var up := (Vector3.UP * 0.6 + out).normalized() * s
 		_card(st, c + out * s * 0.3, right, up, crown_c, crown_r, rng.randf_range(0.85, 1.12))
+
+
+## Sombra barata: formas opacas de pocas caras con el volumen de la copa. Las hojas recortadas
+## son carísimas de dibujar en el mapa de sombras (miles de tarjetas por árbol en 4 cascadas).
+static func _shadow(parts: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for p: Array in parts:
+		st.append_from(p[0], 0, p[1])
+	return st.commit()
+
+
+static func _blob(c: Vector3, r: Vector3) -> Array:
+	var s := SphereMesh.new()
+	s.radius = 1.0
+	s.height = 2.0
+	s.radial_segments = 10
+	s.rings = 6
+	return [s, Transform3D(Basis.from_scale(r), c)]
+
+
+static func _cone(y0: float, y1: float, r: float) -> Array:
+	var c := CylinderMesh.new()
+	c.bottom_radius = r
+	c.top_radius = 0.0
+	c.height = y1 - y0
+	c.radial_segments = 10
+	c.rings = 1
+	return [c, Transform3D(Basis.IDENTITY, Vector3(0, (y0 + y1) * 0.5, 0))]
+
+
+static func _post(a: Vector3, b: Vector3, r: float) -> Array:
+	var c := CylinderMesh.new()
+	c.bottom_radius = r
+	c.top_radius = r * 0.7
+	c.height = a.distance_to(b)
+	c.radial_segments = 6
+	c.rings = 1
+	return [c, Transform3D(Basis.IDENTITY, (a + b) * 0.5)]

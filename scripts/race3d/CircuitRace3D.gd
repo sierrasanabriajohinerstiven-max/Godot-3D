@@ -128,6 +128,7 @@ func _build_view() -> void:
 		camera.ground_y = circuit.ground_y
 		add_child(camera)
 		camera.current = true
+		add_child(FramePacer.new())
 		hud = Hud3D.new()
 		add_child(hud)
 		hud.set_track(circuit.points)
