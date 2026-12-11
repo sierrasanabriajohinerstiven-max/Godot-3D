@@ -45,12 +45,21 @@ void fragment() {
 		bump.x = (gap - 1.0) * sign(b - 0.5) * 0.6;
 		rough = 0.9;
 	} else if (kind == 1) {
+		// Chapa galvanizada vieja: paneles de 0.92 m con su propio tono y solape, y óxido en
+		// chorreones que bajan por las ondas y se juntan abajo (nunca manchas redondas).
 		float aa = 1.0 - smoothstep(0.6, 1.6, fwidth(u * 26.0));   // sin parpadeo a distancia
 		float w = sin(u * 26.0) * aa;
-		float rust = smoothstep(0.58, 0.78, n(lp.xz * 0.15 + lp.y * 0.1));
-		col = mix(col * (0.86 + 0.14 * w) * (0.9 + 0.15 * n(vec2(u, v) * 0.5)), vec3(0.4, 0.26, 0.16), rust * 0.55);
-		metal = mix(0.65, 0.1, rust);
-		rough = mix(0.42, 0.88, rust);
+		float panel = floor(u / 0.92);
+		float lap = smoothstep(0.035, 0.0, fract(u / 0.92));
+		float streak = n(vec2(u * 0.9, v * 0.05)) * 0.7 + n(vec2(u * 3.1, v * 0.12)) * 0.3;
+		float low = roof ? 0.0 : 1.0 - smoothstep(0.0, 1.4, lp.y);
+		float rust = smoothstep(0.6, 0.84, streak) * smoothstep(0.35, 0.7, n(vec2(u, v) * 0.07));
+		rust = clamp(rust + low * 0.6 * smoothstep(0.3, 0.6, streak), 0.0, 1.0);
+		vec3 zinc = col * (0.9 + 0.14 * hash(panel * 3.7)) * (0.86 + 0.14 * w) * (0.93 + 0.1 * n(vec2(u, v) * 0.5));
+		col = mix(zinc, vec3(0.34, 0.21, 0.12) * (0.8 + 0.4 * n(vec2(u, v) * 4.0)), rust * 0.7);
+		col *= 1.0 - 0.3 * lap;
+		metal = mix(0.5, 0.05, rust);
+		rough = mix(0.52, 0.9, rust);
 		bump.x = cos(u * 26.0) * 0.5 * aa;
 	} else if (kind == 2) {
 		float r = fract(v / 0.3);
@@ -111,8 +120,8 @@ void fragment() {
 		float gran = n(vec2(u, v) * 7.0);
 		float edge = smoothstep(0.0, 0.18, r);
 		col *= (0.8 + 0.28 * id) * (0.85 + 0.25 * gran) * mix(0.55, 1.0, edge) * mix(0.6, 1.0, slot);
-		float moss = smoothstep(0.64, 0.8, n(lp.xz * 0.12 + 0.5));
-		col = mix(col, vec3(0.2, 0.23, 0.14), moss * 0.35);
+		float moss = smoothstep(0.62, 0.8, n(vec2(u, v) * 1.6 + 0.5)) * smoothstep(0.4, 0.7, n(vec2(u, v) * 0.1));
+		col = mix(col, vec3(0.22, 0.24, 0.15), moss * 0.22);
 		bump.y = -(1.0 - edge) * 0.9 + 0.2;
 		bump.x = (slot - 1.0) * 0.5;
 		rough = 0.93;

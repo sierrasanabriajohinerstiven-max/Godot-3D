@@ -46,7 +46,7 @@ class Kit:
 		var pd := xf * d
 		var nrm := (pb - pa).cross(pd - pa).normalized()
 		var s := st(m)
-		for p: Vector3 in [pa, pb, pc, pa, pc, pd]:
+		for p: Vector3 in [pa, pc, pb, pa, pd, pc]:   # Godot: cara frontal en sentido horario
 			_add(s, p, nrm)
 
 	## Cuadrilátero que mira hacia `out` (ordena los vértices solo).
@@ -66,7 +66,7 @@ class Kit:
 		var pc := xf * c
 		var nrm := (pb - pa).cross(pc - pa).normalized()
 		var s := st(m)
-		for p: Vector3 in [pa, pb, pc]:
+		for p: Vector3 in [pa, pc, pb]:
 			_add(s, p, nrm)
 
 	## Caja con su propia transformación (centro y ejes de t).
@@ -101,7 +101,7 @@ class Kit:
 			var b1 := c + d1 * r
 			var t0 := b0 + Vector3.UP * h
 			var t1 := b1 + Vector3.UP * h
-			for e: Array in [[b1, d1], [b0, d0], [t0, d0], [b1, d1], [t0, d0], [t1, d1]]:
+			for e: Array in [[b1, d1], [t0, d0], [b0, d0], [b1, d1], [t1, d1], [t0, d0]]:
 				_add(s, xf * (e[0] as Vector3), (xf.basis * (e[1] as Vector3)).normalized())
 			if top:
 				tri(m, c + Vector3.UP * h, t1, t0, Vector3.UP)
@@ -128,7 +128,7 @@ class Kit:
 			var p1 := c + Vector3(cos(a1), 0, sin(a1)) * r
 			var n0 := Vector3(cos(a0) * h, r, sin(a0) * h).normalized()
 			var n1 := Vector3(cos(a1) * h, r, sin(a1) * h).normalized()
-			for e: Array in [[p1, n1], [p0, n0], [apex, (n0 + n1).normalized()]]:
+			for e: Array in [[p1, n1], [apex, (n0 + n1).normalized()], [p0, n0]]:
 				_add(s, xf * (e[0] as Vector3), (xf.basis * (e[1] as Vector3)).normalized())
 			tri(m, c, p0, p1, Vector3.DOWN)
 
@@ -223,6 +223,12 @@ static func _window(k: Kit, t: Transform3D, w: float, h: float, frame: ShaderMat
 	if panes:
 		k.obox(frame, t * _t(0, h * 0.25, 0.025), Vector3(0.025, h * 0.5, 0.03))
 		k.obox(frame, t * _t(0, -h * 0.25, 0.025), Vector3(0.025, h * 0.5, 0.03))
+		var r := fposmod(t.origin.x * 7.31 + t.origin.y * 3.17 + t.origin.z * 5.73, 1.0)   # dentro: cortinas o persiana
+		var cloth := mat(TRIM, [Color(0.55, 0.52, 0.45), Color(0.5, 0.42, 0.36), Color(0.45, 0.48, 0.5)][int(r * 3.0)])
+		for sx: float in ([-1.0, 1.0] if r < 0.6 else []):
+			k.obox(cloth, t * _t(sx * w * 0.37, 0.02, 0.025), Vector3(w * 0.22, h * 0.94, 0.006))
+		if r >= 0.6 and r < 0.85:
+			k.obox(cloth, t * _t(0, h * (0.375 - r * 0.15), 0.025), Vector3(w * 0.96, h * (0.25 + r * 0.3), 0.006))
 	if shutter:
 		for sx: float in [-1.0, 1.0]:
 			k.obox(shutter, t * _t(sx * (w * 0.5 + fw + w * 0.25), 0, 0.03), Vector3(w * 0.46, h + 0.1, 0.04))
@@ -309,7 +315,7 @@ static func farmhouse(rng: RandomNumberGenerator) -> Node3D:
 	var pz := d * 0.5
 	var deck := mat(PLANKS, Color(0.52, 0.46, 0.38))
 	k.box(deck, Vector3(0, fy - 0.08, pz + 1.35), Vector3(w + 0.2, 0.16, 2.7))
-	k.box(trim, Vector3(0, (fy - 0.55) * 0.5, pz + 1.35), Vector3(w + 0.16, fy + 0.25, 2.6))
+	k.box(mat(PLANKS, Color(0.4, 0.38, 0.34)), Vector3(0, (fy - 0.55) * 0.5, pz + 1.35), Vector3(w + 0.16, fy + 0.25, 2.6))   # zócalo de listones
 	var posts := int(w / 2.4) + 1
 	var py := fy + 1.35
 	for i in posts:
@@ -642,8 +648,7 @@ static func farm_props(rng: RandomNumberGenerator) -> Node3D:
 	var n := Node3D.new()
 	var k := Kit.new()
 	var wood := mat(PLANKS, Color(0.46, 0.42, 0.36))
-	var w := 16.0
-	var d := 12.0
+	var w := 16.0; var d := 12.0
 	var corners := [Vector3(-w * 0.5, 0, -d * 0.5), Vector3(w * 0.5, 0, -d * 0.5), Vector3(w * 0.5, 0, d * 0.5), Vector3(-w * 0.5, 0, d * 0.5)]
 	for s in 4:
 		var a: Vector3 = corners[s]
@@ -674,10 +679,8 @@ static func farm_props(rng: RandomNumberGenerator) -> Node3D:
 static func woodpile(rng: RandomNumberGenerator) -> Node3D:
 	var n := Node3D.new()
 	var log_mesh := CylinderMesh.new()
-	log_mesh.top_radius = 0.09
-	log_mesh.bottom_radius = 0.09
-	log_mesh.height = 0.5
-	log_mesh.radial_segments = 7
+	for kv: Array in [["top_radius", 0.09], ["bottom_radius", 0.09], ["height", 0.5], ["radial_segments", 7]]:
+		log_mesh.set(kv[0], kv[1])
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = log_mesh
